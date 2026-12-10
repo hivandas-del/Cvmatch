@@ -457,7 +457,7 @@ function Dashboard({ userId, email }) {
     });
   };
   // « Postuler pour moi » : CV adapté (réutilisé s'il existe) + ligne « À postuler » reliée à l'offre et au CV.
-  // La commande /postuler de Claude (sur le PC) lit ces lignes, remplit le formulaire et s'arrête avant l'envoi.
+  // Le relais du PC (scripts/relais.mjs) lit ces lignes, remplit le formulaire et envoie la candidature.
   async function postulerPourMoi(r) {
     const o = r.job_offers ?? {};
     const a = adaptations.find((x) => x.offer_id === r.offer_id && x.statut !== "erreur")

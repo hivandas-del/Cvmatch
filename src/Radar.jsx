@@ -212,7 +212,7 @@ function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onPourM
         {suivie
           ? <span className="btn h-12 w-full bg-green-50 text-green-800">Dans ton suivi ✓</span>
           : <button onClick={async () => { setEnFile(true); await onPourMoi(); setEnFile(false); }} disabled={enFile}
-              title="Claude adapte ton CV, puis /postuler remplit le formulaire sur ton PC (tu valides l'envoi)" className="btn-noir w-full">
+              title="Claude adapte ton CV, puis ton PC remplit et envoie la candidature tout seul (notif à l'envoi)" className="btn-noir w-full">
               {enFile ? "Mise en file…" : "Postuler pour moi"}
             </button>}
         {vientDePostuler && !suivie && (
@@ -549,7 +549,7 @@ export default function Radar({ onAdapter, onSuivi, onPourMoi }) {
                 onPostule={async () => { try { await onSuivi(r, "Envoyée"); await statut(r, "ajoute"); setMsg("Candidature ajoutée au suivi (Envoyée)."); } catch { setMsg("Ajout au suivi impossible."); } }}
                 onPourMoi={async () => {
                   marquerVu(r);
-                  try { await onPourMoi(await avecDescription(r)); await statut(r, "ajoute"); setMsg("En file : ton CV s'adapte. Tape /postuler dans Claude sur ton PC pour remplir la candidature."); }
+                  try { await onPourMoi(await avecDescription(r)); await statut(r, "ajoute"); setMsg("C'est parti : ton CV s'adapte, puis ton PC envoie la candidature (notif quand c'est fait, ou s'il bloque)."); }
                   catch { setMsg("Mise en file impossible (CV du profil ou annonce manquants ?)."); }
                 }}
                 onIgnorer={() => statut(r, "ignore")}
