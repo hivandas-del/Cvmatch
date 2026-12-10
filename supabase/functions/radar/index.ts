@@ -236,19 +236,21 @@ async function collectJSearch(push: (o: Offer) => void, villes: string[], perDay
 // dans la page (config Nuxt). On la relit à chaque collecte, avec la dernière connue en secours.
 const BF_CLE_SECOURS = "l+KwpoLPiXlsjxNT/NQ2iOFz8+iuygxAODs9FeAEWYM=";
 const BF_REQUETES = ["data", "IA", "intelligence artificielle", "AI", "analyst", "analytics", "machine learning", "business intelligence", "automatisation", "digital"];
-async function cleBusinessFrance() {
+// L'API a déménagé fin nov. 2026 (civiweb-api-prd.azurewebsites.net → 403) : on relit aussi son adresse (OFFRE_API_ENDPOINT).
+const BF_API_SECOURS = "https://api-mon-vie-via.businessfrance.fr/api/Offers";
+async function configBusinessFrance() {
   try {
     const r = await fetch("https://mon-vie-via.businessfrance.fr/offres/recherche", { headers: { accept: "text/html" } });
-    const m = (await r.text()).match(/API_KEY:"([^"]+)"/);
-    if (m) return m[1].replace(/\\u002F/g, "/");
-  } catch { /* clé de secours */ }
-  return BF_CLE_SECOURS;
+    const page = await r.text();
+    const val = (k: string) => page.match(new RegExp(`${k}:"([^"]+)"`))?.[1].replace(/\\u002F/g, "/");
+    return { cle: val("API_KEY") ?? BF_CLE_SECOURS, api: val("OFFRE_API_ENDPOINT") ?? BF_API_SECOURS };
+  } catch { return { cle: BF_CLE_SECOURS, api: BF_API_SECOURS }; }
 }
 async function collectBusinessFrance(push: (o: Offer) => void, requetes: string[] = []) {
-  const cle = await cleBusinessFrance();
+  const { cle, api } = await configBusinessFrance();
   const vus = new Set<number>();
   for (const q of requetes.length ? requetes : BF_REQUETES) {
-    const d = await getJSON("https://civiweb-api-prd.azurewebsites.net/api/Offers/search", {
+    const d = await getJSON(`${api}/search`, {
       method: "POST", headers: { "content-type": "application/json", "X-API-KEY": cle },
       body: JSON.stringify({
         limit: 100, skip: 0, query: q, activitySectorId: [], missionsTypesIds: [], missionsDurations: [], geographicZones: [],
@@ -396,14 +398,16 @@ async function collectWTTJ(push: (o: Offer) => void, requetes: string[], paysB: 
 // LinkedIn : pages publiques « jobs-guest » (sans connexion), Île-de-France, niveaux « Premier emploi » et « Associé ».
 // La fiche détaillée (description, type de contrat) n'est chargée que pour les intitulés pertinents.
 async function collectLinkedIn(push: (o: Offer) => void, requetes: string[]) {
+  // LinkedIn répond 429 dès qu'on insiste (bloqué du 02/12 au 10/12 avec ~58 requêtes toutes les 4 h) :
+  // 4 requêtes, 1 page, 15 fiches, une fois par jour (voir collect), et arrêt net au premier 429.
   const cartes = new Map<string, Offer>();
   let echecs = 0;
-  for (const q of requetes) {
-    for (const start of [0, 10]) {
+  for (const q of requetes.slice(0, 4)) {
+    for (const start of [0]) {
       const p = new URLSearchParams({ keywords: q, geoId: "104246759", f_TPR: "r604800", f_E: "2,3", start: String(start) });
       let html = "";
       try { html = await getHTML(`https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?${p}`); }
-      catch (e) { if (++echecs > 3) throw e; }
+      catch (e) { if (String(e).startsWith("Error: 429") || ++echecs > 2) throw e; }
       const bs = html.split('data-entity-urn="urn:li:jobPosting:').slice(1);
       for (const b of bs) {
         const id = b.slice(0, b.indexOf('"'));
@@ -419,10 +423,10 @@ async function collectLinkedIn(push: (o: Offer) => void, requetes: string[]) {
       if (bs.length < 10) break;
     }
   }
-  const aDetailler = [...cartes.values()].filter((o) => !QUICK_EXCLUDE.test(norm(o.title))).slice(0, 40);
-  await pool(aDetailler, 2, async (o) => {
+  const fiches = [...cartes.values()].filter((o) => !QUICK_EXCLUDE.test(norm(o.title))).slice(0, 15);
+  await pool(fiches, 1, async (o) => {
     const h = await getHTML(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${o.source_id}`).catch(() => null);
-    await pause(500);
+    await pause(1500);
     if (!h) return;
     o.description = contenu(h, "show-more-less-html__markup", "</div>");
     const criteres = h.split("description__job-criteria-text").slice(1).map((c) => strip(c.slice(c.indexOf(">") + 1, c.indexOf("</"))));
@@ -493,6 +497,214 @@ async function collectJobijoba(push: (o: Offer) => void, requetes: string[]) {
     await pause(700);
   }
 }
+
+// ---------------------------------------------------------------- job boards étrangers (sans clé, piste B)
+// Suisse, Luxembourg, Belgique en priorité (salaires plus hauts), plus Singapour et le télétravail.
+// Requêtes en anglais (brief.requetes_intl) ; les petits sites (Jobs.lu, ictjob) avec des mots larges.
+const INTL_QUERIES = ["data analyst", "data scientist", "ai consultant", "machine learning", "business intelligence", "analytics engineer"];
+const MOTS_LARGES = ["data", "AI", "analyst"];
+const aDetailler = (os: Offer[], n: number) => os.filter((o) => !QUICK_EXCLUDE.test(norm(o.title))).slice(0, n);
+
+// jobs.ch et jobup.ch (groupe JobCloud) : même API JSON publique, deux bases d'annonces distinctes. 20 résultats max par page.
+const JOBCLOUD_CONTRATS: Record<string, string> = { "1": "CDD", "2": "Freelance", "3": "Stage", "5": "CDI" };
+async function collectJobCloud(host: string, source: string, push: (o: Offer) => void, requetes: string[]) {
+  const offres = new Map<string, Offer>();
+  for (const q of requetes) {
+    for (const page of [1, 2]) {
+      const d = await getJSON(`https://${host}/api/v1/public/search?${new URLSearchParams({ query: q, rows: "20", page: String(page), sort: "date" })}`);
+      for (const j of d?.documents ?? []) {
+        if (offres.has(j.job_id) || !isRelevantTitle(strip(j.title))) continue;
+        offres.set(j.job_id, webBase({
+          source, source_id: j.job_id, url: j._links?.detail_fr?.href ?? j._links?.detail_en?.href ?? null, title: strip(j.title),
+          company: j.company_name ?? null, location: j.place ?? null, country: "CH",
+          contract: JOBCLOUD_CONTRATS[j.employment_type_ids?.[0]] ?? null, description: strip(j.preview),
+          posted_at: j.initial_publication_date ?? j.publication_date ?? null,
+        }));
+      }
+      if ((d?.documents ?? []).length < 20) break;
+      await pause(300);
+    }
+  }
+  await pool(aDetailler([...offres.values()], 40), 3, async (o) => {
+    const det = await getJSON(`https://${host}/api/v1/public/search/job/${o.source_id}`).catch(() => null);
+    if (det?.template_text) o.description = strip(`${det.template_lead_text ?? ""} ${det.template_text}`);
+  });
+  for (const o of offres.values()) push(o);
+}
+
+// Job-Room : portail public de l'emploi suisse (SECO), API de recherche du site.
+async function collectJobRoom(push: (o: Offer) => void, requetes: string[]) {
+  const vus = new Set<string>();
+  for (const q of requetes) {
+    const d = await getJSON("https://www.job-room.ch/jobadservice/api/jobAdvertisements/_search?page=0&size=50&sort=date_desc", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ permanent: null, workloadPercentageMin: 0, workloadPercentageMax: 100, onlineSince: 14, displayRestricted: false, keywords: [q], professionCodes: [], communalCodes: [], cantonCodes: [] }),
+    }, 20000);
+    for (const { jobAdvertisement: a } of d ?? []) {
+      const c = a?.jobContent ?? {};
+      const txt = c.jobDescriptions?.find((x: any) => x.languageIsoCode === "fr") ?? c.jobDescriptions?.find((x: any) => x.languageIsoCode === "en") ?? c.jobDescriptions?.[0] ?? {};
+      const title = strip(txt.title);
+      // Job-Room reprend aussi les annonces de jobup.ch / jobs.ch (employeur affiché « Jobup ») : déjà collectées à la source.
+      if (/jobup\.ch|jobs\.ch|jobscout24/i.test(c.externalUrl ?? "") || /^(jobup|jobs\.ch|jobscout24)/i.test(c.company?.name ?? "")) continue;
+      if (!a?.id || vus.has(a.id) || !isRelevantTitle(title)) continue;
+      vus.add(a.id);
+      push(webBase({
+        source: "Job-Room", source_id: a.id, url: c.externalUrl || `https://www.job-room.ch/job-search/${a.id}`, title,
+        company: c.company?.name ?? null, location: c.location?.city ?? null, country: c.location?.countryIsoCode ?? "CH",
+        contract: c.employment?.permanent === true ? "CDI" : c.employment?.permanent === false ? "CDD" : null,
+        description: strip(txt.description), posted_at: a.publication?.startDate ?? a.createdTime ?? null,
+      }));
+    }
+    await pause(300);
+  }
+}
+
+// Jobs.lu (groupe StepStone) : page de résultats HTML, puis la fiche pour les intitulés pertinents.
+async function collectJobsLu(push: (o: Offer) => void) {
+  const offres = new Map<string, Offer>();
+  for (const q of MOTS_LARGES) {
+    const html = await getHTML(`https://en.jobs.lu/Jobs.aspx?${new URLSearchParams({ Keywords: q, sort: "Date" })}`);
+    for (const b of html.split('<article class="job-list-item').slice(1)) {
+      const id = entre(b, 'id="job-id-', '"');
+      const title = contenu(b, 'class="job-title"', "</a>") ?? "";
+      if (!id || offres.has(id) || !isRelevantTitle(title)) continue;
+      const jours = /(\d+)\s*day/i.exec(contenu(b, 'class="date"', "</span>") ?? "")?.[1];
+      offres.set(id, webBase({
+        source: "Jobs.lu", source_id: id, url: `https://en.jobs.lu/ApplyForJob.aspx?Id=${id}`, title,
+        company: contenu(b, 'class="recruiter-name"', "</a>"), location: contenu(b, 'class="location"', "</span>"), country: "LU",
+        posted_at: new Date(Date.now() - Number(jours ?? 0) * 86400000).toISOString(),
+      }));
+    }
+    await pause(700);
+  }
+  await pool(aDetailler([...offres.values()], 30), 2, async (o) => {
+    const h = await getHTML(o.url!).catch(() => null);
+    if (!h) return;
+    o.description = contenu(h, 'class="job-description"', "</article>");
+    o.contract = contractFrom(contenu(h, "Contract Type:</dt>", "</dd>"));
+    await pause(400);
+  });
+  for (const o of offres.values()) push(o);
+}
+
+// Actiris (Bruxelles) : API du site ; regroupe aussi des offres du Forem et du VDAB. Pas de nom d'employeur ni de description.
+async function collectActiris(push: (o: Offer) => void, requetes: string[]) {
+  const vus = new Set<string>();
+  for (const q of requetes) {
+    const d = await getJSON("https://www.actiris.brussels/api/Offer/GetAllOffers", {
+      method: "POST", headers: { "content-type": "application/json", "accept-language": "fr" },
+      body: JSON.stringify({ offreFilter: { texte: q }, pageOption: { page: 1, pageSize: 50, from: 0 } }),
+    }, 20000);
+    for (const r of d?.offers ?? []) {
+      const title = strip(r.titreFr || r.titreNl);
+      if (!r.reference || vus.has(r.reference) || !isRelevantTitle(title)) continue;
+      vus.add(r.reference);
+      push(webBase({
+        source: "Actiris", source_id: String(r.reference),
+        url: `https://www.actiris.brussels/fr/citoyens/detail-offre-d-emploi/?reference=${r.reference}&type=${r.typeOffer}`,
+        title, location: r.communeFr || r.communeNl || null, country: r.codePays || "BE",
+        contract: contractFrom(r.typeContrat), posted_at: r.dateCreation ?? null,
+      }));
+    }
+    await pause(400);
+  }
+}
+
+// ictjob.be : job board IT belge, page de résultats (données schema.org). La fiche détaillée bloque les robots :
+// la description se limite aux mots-clés de l'annonce.
+async function collectIctjob(push: (o: Offer) => void) {
+  const vus = new Set<string>();
+  for (const q of MOTS_LARGES) {
+    const html = await getHTML(`https://www.ictjob.be/en/search-it-jobs?${new URLSearchParams({ keywords: q })}`);
+    for (const b of html.split('<li class="search-item').slice(1)) {
+      const url = entre(b, 'class="job-title search-item-link" href="', '"');
+      const title = contenu(b, '<h2 class="job-title"', "</h2>") ?? "";
+      if (!url || vus.has(url) || !isRelevantTitle(title)) continue;
+      vus.add(url);
+      const [j, m] = (contenu(b, 'itemprop="datePosted"', "</span>") ?? "").split("/").map(Number);
+      let posted: string | null = null;
+      if (j && m) {
+        const y = new Date().getUTCFullYear(), t = Date.UTC(y, m - 1, j, 8);
+        posted = new Date(t > Date.now() + 86400000 ? Date.UTC(y - 1, m - 1, j, 8) : t).toISOString();
+      }
+      push(webBase({
+        source: "ictjob", source_id: url.split("/").pop() ?? url, url, title,
+        company: contenu(b, 'class="job-company"', "</span>"), location: contenu(b, 'itemprop="addressLocality"', "</span>"), country: "BE",
+        description: contenu(b, 'itemprop="description"', "</span>"), posted_at: posted,
+      }));
+    }
+    await pause(700);
+  }
+}
+
+// MyCareersFuture : portail public de l'emploi de Singapour (API JSON ouverte).
+async function collectMyCareersFuture(push: (o: Offer) => void, requetes: string[]) {
+  const vus = new Set<string>();
+  for (const q of requetes) {
+    const d = await getJSON(`https://api.mycareersfuture.gov.sg/v2/jobs?${new URLSearchParams({ search: q, limit: "50", page: "0", sortBy: "new_posting_date" })}`);
+    for (const r of d?.results ?? []) {
+      if (vus.has(r.uuid) || !isRelevantTitle(strip(r.title))) continue;
+      vus.add(r.uuid);
+      const k = r.salary?.type?.salaryType === "Monthly" ? 12 : 1;
+      const smin = r.salary?.minimum ? r.salary.minimum * k : null, smax = r.salary?.maximum ? r.salary.maximum * k : null;
+      const ans = Number(r.minimumYearsExperience ?? 0);
+      push(webBase({
+        source: "MyCareersFuture", source_id: r.uuid, url: r.metadata?.jobDetailsUrl ?? `https://www.mycareersfuture.gov.sg/job/${r.uuid}`,
+        title: strip(r.title), company: r.postedCompany?.name ?? null, location: "Singapore", country: "SG",
+        contract: contractFrom(r.employmentTypes?.map((e: any) => e.employmentType).join(" ")),
+        salary_min: smin, salary_max: smax, salary_currency: smin ? "SGD" : null, salary_text: smin ? `${smin}-${smax ?? smin} SGD/an` : null,
+        description: strip(`${r.description ?? ""} ${ans >= 1 ? `Expérience : ${ans} ans minimum` : ""}`),
+        posted_at: r.metadata?.newPostingDate ?? r.metadata?.createdAt ?? null,
+      }));
+    }
+    await pause(300);
+  }
+}
+
+// Télétravail : Himalayas (postes ouverts à la France ou au monde entier) et Jobicy (France / Europe). APIs publiques sans clé.
+async function collectTeletravail(push: (o: Offer) => void, requetes: string[]) {
+  const teletravail = (zones: string) => `Télétravail (${zones || "monde entier"})`;
+  const zonesHimalayas = (l: string[] = []) => (l.length > 4 ? `${l.length} pays dont la France` : l.join(", "));
+  for (const q of requetes) {
+    const d = await getJSON(`https://himalayas.app/jobs/api/search?${new URLSearchParams({ q, country: "France", sort: "recent" })}`);
+    for (const j of d?.jobs ?? []) {
+      if (!isRelevantTitle(strip(j.title))) continue;
+      const smin = j.salaryPeriod === "annual" && j.minSalary ? Number(j.minSalary) : null, smax = j.salaryPeriod === "annual" && j.maxSalary ? Number(j.maxSalary) : null;
+      push(webBase({
+        source: "Himalayas", source_id: j.guid, url: j.applicationLink ?? j.guid, title: strip(j.title), company: j.companyName ?? null,
+        location: teletravail(zonesHimalayas(j.locationRestrictions)), country: null, remote: "remote",
+        contract: contractFrom(j.employmentType), salary_min: smin, salary_max: smax, salary_currency: smin ? j.currency : null,
+        description: strip(j.description), posted_at: j.pubDate ? new Date(Number(j.pubDate) * 1000).toISOString() : null,
+      }));
+    }
+    await pause(500);
+  }
+  for (const geo of ["france", "europe"]) {
+    const d = await getJSON(`https://jobicy.com/api/v2/remote-jobs?${new URLSearchParams({ count: "100", geo })}`);
+    for (const j of d?.jobs ?? []) {
+      if (!isRelevantTitle(strip(j.jobTitle))) continue;
+      const annuel = j.salaryPeriod === "yearly";
+      push(webBase({
+        source: "Jobicy", source_id: String(j.id), url: j.url, title: strip(j.jobTitle), company: j.companyName ?? null,
+        location: teletravail(j.jobGeo), country: null, remote: "remote", contract: contractFrom(j.jobType?.join(" ")),
+        salary_min: annuel && j.salaryMin ? Number(j.salaryMin) : null, salary_max: annuel && j.salaryMax ? Number(j.salaryMax) : null,
+        salary_currency: annuel && j.salaryMin ? j.salaryCurrency : null, description: strip(j.jobDescription), posted_at: j.pubDate ?? null,
+      }));
+    }
+  }
+}
+
+// Nom affiché → collecte. Partagé par collect() (scope « web ») et l'action test_web.
+const ETRANGER: Record<string, [string, (p: (o: Offer) => void, q: string[]) => Promise<void>]> = {
+  jobsch: ["jobs.ch", (p, q) => collectJobCloud("www.jobs.ch", "jobs.ch", p, q)],
+  jobup: ["jobup.ch", (p, q) => collectJobCloud("www.jobup.ch", "jobup.ch", p, q)],
+  jobroom: ["Job-Room", collectJobRoom],
+  jobslu: ["Jobs.lu", (p) => collectJobsLu(p)],
+  actiris: ["Actiris", collectActiris],
+  ictjob: ["ictjob", (p) => collectIctjob(p)],
+  mcf: ["MyCareersFuture", collectMyCareersFuture],
+  teletravail: ["Télétravail (Himalayas, Jobicy)", collectTeletravail],
+};
 
 type Site = { id: string; company: string; ats: string; config: any };
 
@@ -607,9 +819,16 @@ async function collect(db: SupabaseClient, scope: Scope = "all", part = 0, parts
     const zonesB: string[] = (pb.pays_cibles ?? ["BE", "LU", "CH", "NL", "DE", "IE", "GB", "SE", "DK", "NO", "FI", "CA", "US", "AE", "SG", "HK", "TR"])
       .map((c: string) => String(c).toUpperCase()).filter((c: string) => c !== "FR");
     tasks.push(["Welcome to the Jungle", (p) => collectWTTJ(p, q, pb.actif === false ? [] : zonesB), null]);
-    tasks.push(["LinkedIn", (p) => collectLinkedIn(p, q), null]);
+    // LinkedIn : une seule collecte réussie par jour, sinon il bloque (429).
+    const jour = new Date().toISOString().slice(0, 10);
+    const { data: liDone } = await db.from("collect_runs").select("id").eq("source", "LinkedIn").is("error", null).gt("fetched", 0).gte("started_at", jour).limit(1);
+    if (!liDone?.length) tasks.push(["LinkedIn", (p) => collectLinkedIn(p, q), null]);
     tasks.push(["HelloWork", (p) => collectHelloWork(p, q), null]);
     tasks.push(["Jobijoba", (p) => collectJobijoba(p, q), null]);
+    if (pb.actif !== false) {
+      const qIntl = listeBrief(brief.requetes_intl, 8);
+      for (const [name, fn] of Object.values(ETRANGER)) tasks.push([name, (p) => fn(p, qIntl.length ? qIntl : INTL_QUERIES), null]);
+    }
   }
   if (scope === "sites" || scope === "all") {
     const { data: sites } = await db.from("career_sites").select("id, company, ats, config").eq("enabled", true).order("company");
@@ -697,7 +916,8 @@ function evaluate(o: any, brief: any) {
   let piste: string | null = null;
   if (isVIE) piste = "VIE";
   // Sources déjà filtrées sur l'Île-de-France à la collecte : la banlieue absente de la liste IDF reste en piste A.
-  else if (country === "FR" || (!country && IDF.test(loc))) piste = IDF.test(loc) || SOURCES_IDF.has(o.source) ? "A" : null;
+  // Télétravail ouvert à la France : faisable depuis Paris, donc piste A.
+  else if (country === "FR" || (!country && IDF.test(loc))) piste = IDF.test(loc) || SOURCES_IDF.has(o.source) || o.remote === "remote" ? "A" : null;
   else if (country) piste = "B";
   else piste = "B";
   if (!piste) return { excluded: "France hors Île-de-France" };
@@ -971,6 +1191,7 @@ Deno.serve(async (req) => {
     if (body.action === "test_web") {
       const fns: Record<string, (p: (o: Offer) => void, q: string[]) => Promise<void>> = {
         wttj: (p, q) => collectWTTJ(p, q, ["BE", "CH"]), linkedin: collectLinkedIn, hellowork: collectHelloWork, jobijoba: collectJobijoba,
+        ...Object.fromEntries(Object.entries(ETRANGER).map(([k, [, fn]]) => [k, fn])),
       };
       const fn = fns[String(body.source)];
       if (!fn) return json({ error: "source inconnue" }, 400);

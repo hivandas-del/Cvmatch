@@ -11,12 +11,14 @@ const PERIODES = [[0, "Toutes"], [1, "24 h"], [3, "3 jours"], [7, "7 jours"], [1
 const TRIS = [["score", "Meilleur score"], ["recent", "Plus récentes"], ["salaire", "Meilleur salaire"]];
 const CONTRATS = ["CDI", "VIE", "CDD", "—"];
 const SOURCES = [["sites", "Sites carrières"], ["Business France VIE", "Business France (VIE)"], ["Adzuna", "Adzuna"], ["JSearch", "JSearch"], ["France Travail", "France Travail"],
-  ["Welcome to the Jungle", "Welcome to the Jungle"], ["LinkedIn", "LinkedIn"], ["HelloWork", "HelloWork"], ["Jobijoba", "Jobijoba"]];
+  ["Welcome to the Jungle", "Welcome to the Jungle"], ["LinkedIn", "LinkedIn"], ["HelloWork", "HelloWork"], ["Jobijoba", "Jobijoba"],
+  ["jobs.ch", "jobs.ch"], ["jobup.ch", "jobup.ch"], ["Job-Room", "Job-Room (CH)"], ["Jobs.lu", "Jobs.lu"], ["Actiris", "Actiris (BE)"], ["ictjob", "ictjob (BE)"],
+  ["MyCareersFuture", "MyCareersFuture (SG)"], ["Télétravail", "Télétravail"]];
 const NOTES = [["toutes", "Toutes"], ["ia", "Notées par l'IA"], ["pre", "En attente de note"]];
 const FILTRES_VIDES = { seuil: 0, periode: 0, contrats: [], sources: [], pays: [], secteurs: [], note: "toutes", salaire: false, remote: false };
 // Nouvelle clé : l'ancienne avait mémorisé note = "ia", qui aurait continué à cacher les offres pas encore notées.
 const CLE_FILTRES = "cvmatch.filtres.v2";
-const famille = (src = "") => (src.startsWith("Carrières") ? "sites" : src.startsWith("JSearch") ? "JSearch" : src);
+const famille = (src = "") => (src.startsWith("Carrières") ? "sites" : src.startsWith("JSearch") ? "JSearch" : ["Himalayas", "Jobicy"].includes(src) ? "Télétravail" : src);
 const nomPays = (() => {
   let dn = null;
   try { dn = new Intl.DisplayNames(["fr"], { type: "region" }); } catch { /* vieux navigateur */ }
@@ -32,8 +34,9 @@ const nbActifs = (f) =>
   + (f.note !== "toutes" ? 1 : 0) + (f.salaire ? 1 : 0) + (f.remote ? 1 : 0);
 const VUES = [["a_voir", "À regarder"], ["nouveau", "Nouvelles"], ["ajoute", "Ajoutées au suivi"], ["ignore", "Ignorées"]];
 const pisteLabel = { A: "CDI IDF", B: "International", VIE: "VIE" };
-const API_SOURCES = ["France Travail", "Adzuna", "JSearch", "Business France VIE", "Welcome to the Jungle", "LinkedIn", "HelloWork", "Jobijoba"];
-const NOM_COURT = { "Business France VIE": "Business France", "Welcome to the Jungle": "WTTJ" };
+const API_SOURCES = ["France Travail", "Adzuna", "JSearch", "Business France VIE", "Welcome to the Jungle", "LinkedIn", "HelloWork", "Jobijoba",
+  "jobs.ch", "jobup.ch", "Job-Room", "Jobs.lu", "Actiris", "ictjob", "MyCareersFuture", "Télétravail (Himalayas, Jobicy)"];
+const NOM_COURT = { "Business France VIE": "Business France", "Welcome to the Jungle": "WTTJ", "Télétravail (Himalayas, Jobicy)": "Télétravail" };
 // Note affichée : celle du CV adapté si « Adapter mon CV » a tourné, sinon la note IA du CV de base.
 // Le pré-score (mots-clés) n'est JAMAIS une note : il sert seulement à choisir quelles offres l'IA lit en premier.
 const scoreOf = (r) => r.score_cv_adapte ?? (r.scored_by === "ia" ? r.score : null);
@@ -265,7 +268,7 @@ function Sources({ journal, sites, setSites, setMsg }) {
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-3">
       <div className="lg:col-span-2 carte p-5 min-w-0">
         <p className="m-0 text-[15px] font-semibold">Agrégateurs</p>
-        <p className="mt-1 mb-4 text-[13px] text-stone-600">France Travail, Adzuna, Google for Jobs via JSearch, les VIE de Business France, et les job boards Welcome to the Jungle, LinkedIn, HelloWork et Jobijoba (toutes les 4 h).</p>
+        <p className="mt-1 mb-4 text-[13px] text-stone-600">France Travail, Adzuna, Google for Jobs via JSearch, les VIE de Business France, et les job boards Welcome to the Jungle, LinkedIn, HelloWork et Jobijoba, et à l'étranger jobs.ch, jobup.ch, Job-Room (Suisse), Jobs.lu, Actiris, ictjob (Belgique), MyCareersFuture (Singapour), Himalayas et Jobicy (télétravail) (toutes les 4 h).</p>
         <ul className="m-0 p-0 list-none flex flex-col gap-2.5">
           {API_SOURCES.map((s) => {
             const [dot, txt] = etat(dernier[s]);
