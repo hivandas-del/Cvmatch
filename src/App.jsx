@@ -486,7 +486,7 @@ function Dashboard({ userId, email }) {
     { id: "radar", label: "Offres", court: "Offres", Icon: IcoOffres },
     { id: "analyse", label: "Analyse", court: "Analyse", Icon: IcoAnalyse },
     { id: "refonte", label: "Refonte CV", court: "CV", Icon: IcoCV },
-    { id: "message", label: "Message", court: "Message", Icon: IcoMessage },
+    { id: "message", label: "Message", court: "Message", Icon: IcoMessage, n: aRelancer.length },
     { id: "suivi", label: "Suivi", court: "Suivi", Icon: IcoSuivi, n: candidatures.length },
   ];
   const titrePage = (t, s) => (
@@ -619,8 +619,8 @@ function Dashboard({ userId, email }) {
         )}
 
         {tab === "message" && (
-          <div>
-            {titrePage("Message LinkedIn", "Un message court pour relancer le recruteur après ta candidature.")}
+          <div className="flex flex-col gap-5">
+            {titrePage("Messages", "Le message LinkedIn de ta dernière analyse et les relances à envoyer.")}
             {!message && <Vide>Lance une analyse : Claude écrit le message LinkedIn avec.</Vide>}
             {message && (
               <div className="carte p-5 sm:p-7 flex flex-col gap-4">
@@ -633,12 +633,6 @@ function Dashboard({ userId, email }) {
                 <p className="m-0 text-[13px] text-stone-600">À toi de l'envoyer depuis LinkedIn — jamais en automatique, c'est ce qui protège ton compte.</p>
               </div>
             )}
-          </div>
-        )}
-
-        {tab === "suivi" && (
-          <div className="flex flex-col gap-5">
-            {titrePage("Suivi", `${candidatures.length} candidature${candidatures.length > 1 ? "s" : ""} · synchronisé sur tous tes appareils.`)}
             {aRelancer.length > 0 && (
               <div className="carte p-5">
                 <p className="m-0 mb-3 text-[15px] font-semibold">À relancer cette semaine <span className="puce bg-amber-50 text-amber-800 ml-1">{aRelancer.length}</span></p>
@@ -653,6 +647,12 @@ function Dashboard({ userId, email }) {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {tab === "suivi" && (
+          <div className="flex flex-col gap-5">
+            {titrePage("Suivi", `${candidatures.length} candidature${candidatures.length > 1 ? "s" : ""} · synchronisé sur tous tes appareils.`)}
             <div className="flex gap-2 items-center">
               <button onClick={ligneVide} className="btn-blanc btn-sm shrink-0">+ Ligne</button>
               <div className="flex gap-2 ml-auto min-w-0">
