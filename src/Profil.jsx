@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { chargerProfilComplet, enregistrerProfil, declencherProfil, appelRadar } from "./supabase";
+import { chargerProfilComplet, enregistrerProfil, enregistrerReponses, declencherProfil, appelRadar } from "./supabase";
 import { extraireTexte } from "./extract";
 
 // Mon profil : 2 documents (le CV et « ce que je cherche »). Claude les lit, cale la recherche du radar
@@ -149,6 +149,15 @@ function Synthese({ profil, onAller, rescore }) {
   );
 }
 
+const REPONSES_EXEMPLE = `Téléphone : 06 …
+Adresse : …, Paris
+Disponibilité : …
+Prétentions salariales : … k€ brut/an (CDI), … (VIE)
+Autorisation de travail : nationalité …, pas besoin de visa dans l'UE
+Permis B : oui / non
+Mobilité : Île-de-France, Suisse, Luxembourg, Belgique…
+Comment as-tu connu l'offre : site carrière / LinkedIn`;
+
 export default function Profil({ onAller, onProfil }) {
   const [profil, setProfil] = useState(null);
   const [charge, setCharge] = useState(false);
@@ -156,6 +165,8 @@ export default function Profil({ onAller, onProfil }) {
   const [cvFichier, setCvFichier] = useState("");
   const [souhaits, setSouhaits] = useState("");
   const [souhaitsFichier, setSouhaitsFichier] = useState("");
+  const [reponses, setReponses] = useState("");
+  const [reponsesOk, setReponsesOk] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [declenche, setDeclenche] = useState(null);
   const [rescore, setRescore] = useState("");
@@ -169,6 +180,7 @@ export default function Profil({ onAller, onProfil }) {
       if (p) {
         setCv(p.cv_text || ""); setCvFichier(p.cv_fichier || "");
         setSouhaits(p.souhaits_text || ""); setSouhaitsFichier(p.souhaits_fichier || "");
+        setReponses(p.reponses_text || "");
       }
     }).catch(() => setErr("Chargement du profil impossible.")).finally(() => setCharge(true));
   }, []);
@@ -278,6 +290,24 @@ export default function Profil({ onAller, onProfil }) {
       )}
 
       {statut === "a_jour" && profil?.profil_synthese && <Synthese profil={profil} onAller={onAller} rescore={rescore} />}
+
+      {profil && (
+        <section className="carte p-5 sm:p-6 flex flex-col gap-3">
+          <div>
+            <p className="m-0 text-[16px] font-semibold">Pour postuler à ta place</p>
+            <p className="m-0 mt-1 text-sm text-stone-600">Les réponses que Claude reprend dans les formulaires (« Postuler pour moi »). S'il manque une réponse, il te la demande.</p>
+          </div>
+          <textarea value={reponses} onChange={(e) => { setReponses(e.target.value); setReponsesOk(""); }} rows={8} className="zone" placeholder={REPONSES_EXEMPLE} />
+          <div className="flex items-center gap-3">
+            <button disabled={reponses === (profil.reponses_text || "")} className="btn-noir btn-sm px-5"
+              onClick={async () => {
+                try { await enregistrerReponses(reponses.trim()); setProfil({ ...profil, reponses_text: reponses.trim() }); setReponsesOk("Enregistré ✓"); }
+                catch (e) { setReponsesOk(`Enregistrement impossible : ${e.message}`); }
+              }}>Enregistrer</button>
+            {reponsesOk && <span className="text-sm text-stone-600">{reponsesOk}</span>}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

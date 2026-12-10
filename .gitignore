@@ -2,3 +2,7 @@ node_modules/
 dist/
 .env
 .env.*
+
+# /postuler : Chrome connecté à CVMatch et PDF des candidatures
+.chrome-cvmatch/
+candidatures/

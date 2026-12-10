@@ -262,8 +262,11 @@ const Vide = ({ children }) => (
   <div className="carte p-10 text-center text-[15px] text-stone-600">{children}</div>
 );
 
+// « ?imprimer=<id> » : la page ne montre que ce CV adapté, au format A4, pour scripts/cv-pdf.mjs (commande /postuler).
+const IMPRIMER = new URLSearchParams(window.location.search).get("imprimer");
+
 function Dashboard({ userId, email }) {
-  const [tab, setTab] = useState("radar");
+  const [tab, setTab] = useState(IMPRIMER ? "refonte" : "radar");
   const [menu, setMenu] = useState(false);
   const [cv, setCv] = useState("");
   const [cvNom, setCvNom] = useState("");
@@ -279,7 +282,7 @@ function Dashboard({ userId, email }) {
   const [analyseId, setAnalyseId] = useState(null);
   const [offreAnalyse, setOffreAnalyse] = useState(null); // offre du radar en cours d'analyse (même note que le radar)
   const [adaptations, setAdaptations] = useState([]);
-  const [courante, setCourante] = useState(null);
+  const [courante, setCourante] = useState(IMPRIMER);
   const [raisons, setRaisons] = useState({});
   const [adaptChargement, setAdaptChargement] = useState(true);
   const [loading, setLoading] = useState("");
@@ -300,7 +303,9 @@ function Dashboard({ userId, email }) {
   }, []);
   const majProfil = (p) => { if (p?.cv_text) { setCv(p.cv_text); setCvNom(p.cv_fichier || "CV de ton profil"); } };
   useEffect(() => {
-    chargerAdaptations().then(setAdaptations).catch(() => {}).finally(() => setAdaptChargement(false));
+    chargerAdaptations()
+      .then(async (l) => (IMPRIMER && !l.some((a) => a.id === IMPRIMER) ? [await chargerAdaptation(IMPRIMER), ...l] : l))
+      .then(setAdaptations).catch(() => {}).finally(() => setAdaptChargement(false));
   }, []);
 
   // Tant qu'une adaptation tourne, on relit sa ligne toutes les 4 s (la tâche Claude écrit le résultat en base).
@@ -390,7 +395,7 @@ function Dashboard({ userId, email }) {
     setRaisons((m) => ({ ...m, [id]: r.declenche ? "ok" : r.raison }));
     if (r.session_url) setAdaptations((l) => l.map((a) => (a.id === id ? { ...a, session_url: r.session_url } : a)));
   }
-  async function adapter({ offer_id = null, entreprise: ent, poste: pos, annonce: ann, cvTexte }) {
+  async function adapter({ offer_id = null, entreprise: ent, poste: pos, annonce: ann, cvTexte, ouvrir = true }) {
     setErr("");
     let texteCV = cvTexte || cv;
     if (!texteCV) {
@@ -404,8 +409,9 @@ function Dashboard({ userId, email }) {
       const a = await creerAdaptation({ offer_id, entreprise: ent || null, poste: pos || null, annonce: ann, cv_text: texteCV });
       setAdaptations((l) => [a, ...l]);
       setCourante(a.id);
-      aller("refonte");
+      if (ouvrir) aller("refonte");
       await declencher(a.id);
+      return a;
     } catch { setErr("Impossible d'enregistrer la demande d'adaptation."); }
   }
   const lancerRefonte = () => adapter({ entreprise, poste, annonce });
@@ -429,22 +435,31 @@ function Dashboard({ userId, email }) {
 
   // ---------- passerelles depuis le radar ----------
   const contratDe = (c) => (CONTRATS.includes(c) ? c : "CDI");
+  const annonceDe = (o) => [o.title, [o.company, o.location].filter(Boolean).join(" — "), "", o.description || ""].join("\n");
   async function adapterDepuisRadar(r) {
     const o = r.job_offers ?? {};
     setEntreprise(o.company || ""); setPoste(o.title || ""); setContrat(contratDe(o.contract));
-    setAnnonce([o.title, [o.company, o.location].filter(Boolean).join(" — "), "", o.description || ""].join("\n"));
+    setAnnonce(annonceDe(o));
     setOffreAnalyse(r.offer_id || null);
-    const ann = [o.title, [o.company, o.location].filter(Boolean).join(" — "), "", o.description || ""].join("\n");
     // Le CV du profil (celui du radar) sert de base, sauf si un autre CV est déjà chargé.
-    await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: ann });
+    await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: annonceDe(o) });
   }
-  const suivreDepuisRadar = (r, statut = "À postuler") => {
+  const suivreDepuisRadar = (r, statut = "À postuler", extra = {}) => {
     const o = r.job_offers ?? {};
     return inserer({
       entreprise: o.company || "—", poste: o.title || "—", contrat: contratDe(o.contract),
-      canal: "—", contact: "", statut, score: r.score ?? null, source: "radar",
+      canal: "—", contact: "", statut, score: r.score ?? null, source: "radar", ...extra,
     });
   };
+  // « Postuler pour moi » : CV adapté (réutilisé s'il existe) + ligne « À postuler » reliée à l'offre et au CV.
+  // La commande /postuler de Claude (sur le PC) lit ces lignes, remplit le formulaire et s'arrête avant l'envoi.
+  async function postulerPourMoi(r) {
+    const o = r.job_offers ?? {};
+    const a = adaptations.find((x) => x.offer_id === r.offer_id && x.statut !== "erreur")
+      || await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: annonceDe(o), ouvrir: false });
+    if (!a) throw new Error("adaptation impossible");
+    await suivreDepuisRadar(r, "À postuler", { offer_id: r.offer_id, adaptation_id: a.id });
+  }
   const ajouterDepuisAnalyse = () => inserer({
     entreprise: ficheAnalyse?.entreprise || entreprise || "—", poste: ficheAnalyse?.poste || poste || "—", contrat,
     canal: "—", contact: "", statut: "À postuler", score: analyse ? analyse.score : null, source: "manuel",
@@ -523,7 +538,7 @@ function Dashboard({ userId, email }) {
         {err && <div role="alert" className="mb-5 px-4 py-3.5 rounded-xl bg-red-50 text-red-800 text-sm">{err}</div>}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} />}
-        {tab === "radar" && <Radar onAdapter={adapterDepuisRadar} onSuivi={suivreDepuisRadar} />}
+        {tab === "radar" && <Radar onAdapter={adapterDepuisRadar} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} />}
 
         {tab === "analyse" && (
           <div className="flex flex-col gap-5">
@@ -599,7 +614,7 @@ function Dashboard({ userId, email }) {
         )}
 
         {tab === "refonte" && (
-          <Refonte adaptations={adaptations} courante={courante} raisons={raisons} chargement={adaptChargement}
+          <Refonte adaptations={adaptations} courante={courante} raisons={raisons} chargement={adaptChargement} impression={IMPRIMER}
             onChoisir={setCourante} onRelancer={relancer} onSupprimer={supprimerAdapt} onAller={aller} />
         )}
 

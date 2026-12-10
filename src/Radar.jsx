@@ -140,9 +140,11 @@ function PanneauFiltres({ f, setF, options, total, onFermer }) {
 const lienPostuler = (o) =>
   o.url || `https://www.google.com/search?q=${encodeURIComponent([o.title, o.company, "candidature"].filter(Boolean).join(" "))}`;
 
-function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onIgnorer, onRestaurer, onLien }) {
+function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onPourMoi, onIgnorer, onRestaurer, onLien }) {
   const o = r.job_offers ?? {};
   const [vientDePostuler, setVientDePostuler] = useState(false);
+  const [enFile, setEnFile] = useState(false);
+  const suivie = r.status === "ajoute";
   const pre = r.scored_by !== "ia";
   const s = scoreOf(r);
   const t = tonScore(s);
@@ -205,23 +207,25 @@ function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onIgnor
             ? <button onClick={onRestaurer} className="ml-auto shrink-0 hover:text-ink">Restaurer</button>
             : <button onClick={onIgnorer} className="ml-auto shrink-0 hover:text-red-700">Pas pour moi</button>}
         </div>
-        <a href={lienPostuler(o)} target="_blank" rel="noreferrer" onClick={(e) => { onLien(e); setVientDePostuler(true); }}
-          title={o.url ? "Ouvrir l'annonce pour postuler" : "Lien direct indisponible : recherche de l'annonce"}
-          className="btn-noir w-full">
-          Postuler{!o.url && <span className="font-normal text-white/60"> · recherche</span>} <span aria-hidden="true">↗</span>
-        </a>
-        {vientDePostuler && r.status !== "ajoute" && (
+        {suivie
+          ? <span className="btn h-12 w-full bg-green-50 text-green-800">Dans ton suivi ✓</span>
+          : <button onClick={async () => { setEnFile(true); await onPourMoi(); setEnFile(false); }} disabled={enFile}
+              title="Claude adapte ton CV, puis /postuler remplit le formulaire sur ton PC (tu valides l'envoi)" className="btn-noir w-full">
+              {enFile ? "Mise en file…" : "Postuler pour moi"}
+            </button>}
+        {vientDePostuler && !suivie && (
           <div role="status" className="flex items-center gap-3 rounded-xl bg-stone-100 p-3 text-[13.5px]">
             <span className="flex-1 min-w-0">C'est envoyé&nbsp;?</span>
             <button onClick={async () => { await onPostule(); setVientDePostuler(false); }} className="btn-noir btn-sm shrink-0">J'ai postulé ✓</button>
             <button onClick={() => setVientDePostuler(false)} aria-label="Pas encore" className="text-stone-500 hover:text-ink shrink-0 px-1">Pas encore</button>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-2">
-          <button onClick={onAdapter} className="btn-gris btn-sm">Adapter mon CV</button>
-          {r.status !== "ajoute"
-            ? <button onClick={onSuivi} className="btn-gris btn-sm">Suivre</button>
-            : <span className="btn-sm inline-flex items-center justify-center rounded-xl font-semibold bg-green-50 text-green-800">Suivi ✓</span>}
+        <div className={`grid gap-2 ${suivie ? "grid-cols-2" : "grid-cols-3"}`}>
+          <a href={lienPostuler(o)} target="_blank" rel="noreferrer" onClick={(e) => { onLien(e); setVientDePostuler(true); }}
+            title={o.url ? "Ouvrir l'annonce pour postuler toi-même" : "Lien direct indisponible : recherche de l'annonce"}
+            className="btn-gris btn-sm">Annonce <span aria-hidden="true">↗</span></a>
+          <button onClick={onAdapter} className="btn-gris btn-sm">Adapter CV</button>
+          {!suivie && <button onClick={onSuivi} className="btn-gris btn-sm">Suivre</button>}
         </div>
       </div>
     </article>
@@ -330,7 +334,7 @@ function Sources({ journal, sites, setSites, setMsg }) {
 // ---------- onglet principal ----------
 const selectCls = "h-11 flex-1 sm:flex-none min-w-0 px-3 rounded-xl bg-white text-sm font-semibold cursor-pointer outline-none";
 
-export default function Radar({ onAdapter, onSuivi }) {
+export default function Radar({ onAdapter, onSuivi, onPourMoi }) {
   const [rows, setRows] = useState([]);
   const [exclues, setExclues] = useState(0);
   const [journal, setJournal] = useState([]);
@@ -534,6 +538,11 @@ export default function Radar({ onAdapter, onSuivi }) {
                 onAdapter={async () => { marquerVu(r); onAdapter(await avecDescription(r)); }}
                 onSuivi={async () => { try { await onSuivi(r); await statut(r, "ajoute"); setMsg("Ajoutée au suivi."); } catch { setMsg("Ajout au suivi impossible."); } }}
                 onPostule={async () => { try { await onSuivi(r, "Envoyée"); await statut(r, "ajoute"); setMsg("Candidature ajoutée au suivi (Envoyée)."); } catch { setMsg("Ajout au suivi impossible."); } }}
+                onPourMoi={async () => {
+                  marquerVu(r);
+                  try { await onPourMoi(await avecDescription(r)); await statut(r, "ajoute"); setMsg("En file : ton CV s'adapte. Tape /postuler dans Claude sur ton PC pour remplir la candidature."); }
+                  catch { setMsg("Mise en file impossible (CV du profil ou annonce manquants ?)."); }
+                }}
                 onIgnorer={() => statut(r, "ignore")}
                 onRestaurer={() => statut(r, "vu")} />
             ))}
