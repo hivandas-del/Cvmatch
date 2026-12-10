@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chargerProfilComplet, enregistrerProfil, enregistrerReponses, declencherProfil, appelRadar } from "./supabase";
 import { extraireTexte } from "./extract";
+import MonCompte from "./Compte";
 
 // Mon profil : 2 documents (le CV et « ce que je cherche »). Claude les lit, cale la recherche du radar
 // sur ce qui est visé ET sur l'expérience réelle du CV, puis le radar re-trie les offres.
@@ -158,7 +159,7 @@ Permis B : oui / non
 Mobilité : Île-de-France, Suisse, Luxembourg, Belgique…
 Comment as-tu connu l'offre : site carrière / LinkedIn`;
 
-export default function Profil({ onAller, onProfil }) {
+export default function Profil({ onAller, onProfil, email }) {
   const [profil, setProfil] = useState(null);
   const [charge, setCharge] = useState(false);
   const [cv, setCv] = useState("");
@@ -308,6 +309,8 @@ export default function Profil({ onAller, onProfil }) {
           </div>
         </section>
       )}
+
+      {email && <MonCompte email={email} />}
     </div>
   );
 }

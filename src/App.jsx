@@ -10,6 +10,7 @@ import { extraireTexte } from "./extract";
 import Radar from "./Radar";
 import Refonte from "./Refonte";
 import Profil from "./Profil";
+import { ChampMotDePasse, messageErreur } from "./Compte";
 import { tonScore, initiales } from "./ui";
 
 const STATUTS = ["À postuler", "Envoyée", "Relancée", "Entretien", "Refusée", "Offre"];
@@ -69,53 +70,57 @@ function Gauge({ score }) {
   );
 }
 
-// ---------- erreurs Auth en clair ----------
-function messageErreur(error) {
-  const m = `${error?.code ?? ""} ${error?.message ?? ""}`.toLowerCase();
-  if (m.includes("invalid login") || m.includes("invalid_credentials")) return "Email ou mot de passe incorrect. Mot de passe oublié ? Clique sur le lien au-dessus du champ.";
-  if (m.includes("not confirmed")) return "Ton email n'est pas encore confirmé : clique sur le lien reçu par mail.";
-  if (m.includes("rate limit") || m.includes("for security purposes")) return "Trop de tentatives : attends une minute avant de réessayer.";
-  if (m.includes("password") && m.includes("6")) return "Mot de passe trop court (6 caractères minimum).";
-  return error?.message || "Une erreur est survenue.";
-}
-
 // ---------- présentation (moitié gauche de la connexion) ----------
+// Panneau noir : promesse, aperçu du radar (offres notées) et les 3 étapes du service.
 function Presentation() {
-  const exemples = [
-    { s: 88, t: "Consultant·e AI & Data Platform", b: "Wavestone · Puteaux" },
-    { s: 58, t: "AI Project Manager", b: "Devoteam · Levallois" },
+  const apercu = [
+    { s: 91, t: "Data Analyst", b: "Banque · Paris" },
+    { s: 78, t: "Consultant·e IA", b: "Conseil · Genève" },
+    { s: 54, t: "Chef·fe de projet data", b: "Assurance · Lyon" },
+  ];
+  const etapes = [
+    ["Le radar", "Les offres de dizaines de sites, rassemblées chaque matin."],
+    ["La note", "Chaque offre lue et notée sur 100 selon ton CV."],
+    ["Le CV", "Adapté à l'offre en un clic, prêt à envoyer."],
   ];
   return (
-    <section className="carte p-6 sm:p-10 lg:p-12 flex flex-col gap-6 lg:justify-between lg:min-h-[calc(100vh-48px)]">
-      <Logo fond="#FFFFFF" />
-      <div className="flex flex-col gap-5 lg:gap-7">
-        <h1 className="m-0 text-[30px] sm:text-[48px] lg:text-[56px] font-semibold tracking-[-0.04em] leading-none">Le bon poste.<br />Sans chercher.</h1>
-        <p className="m-0 text-[15px] sm:text-[17px] text-stone-600 leading-relaxed max-w-md">
-          Chaque matin, CVMatch rassemble les offres IA &amp; data de 23 sources, écarte ce qui ne te correspond pas et note le reste selon ton CV.
+    <section className="relative overflow-hidden rounded-[22px] bg-ink text-white p-6 sm:p-10 lg:p-12 flex flex-col gap-8 lg:justify-between lg:min-h-[calc(100vh-48px)]">
+      <svg viewBox="0 0 400 400" aria-hidden="true" className="pointer-events-none absolute -right-40 -top-40 w-[560px] h-[560px] text-white opacity-[0.07]">
+        {[60, 110, 160, 200].map((r) => <circle key={r} cx="200" cy="200" r={r} fill="none" stroke="currentColor" strokeWidth="1.5" />)}
+      </svg>
+      <span className="relative"><Logo fond="#0A0A0A" /></span>
+      <div className="relative flex flex-col gap-5 lg:gap-6">
+        <h1 className="m-0 text-[34px] sm:text-[52px] lg:text-[60px] font-semibold tracking-[-0.045em] leading-[0.98]">Le bon poste.<br /><span className="text-stone-400">Sans chercher.</span></h1>
+        <p className="m-0 text-[15px] sm:text-[17px] text-stone-300 leading-relaxed max-w-md">
+          CVMatch trie les offres d'emploi pour toi, les note selon ton CV et t'aide à postuler. Tu ne lis que celles qui valent le coup.
         </p>
-        <div className="hidden sm:flex flex-col gap-3">
-          {exemples.map((e) => {
+        <div className="hidden sm:block max-w-md rounded-2xl bg-white text-ink p-2 shadow-2xl">
+          <div className="flex items-center justify-between px-3 pt-2 pb-2.5 text-[12px] font-bold uppercase tracking-[0.08em] text-stone-500">
+            <span>Ce matin</span><span className="tabular-nums">3 nouvelles offres</span>
+          </div>
+          {apercu.map((e) => {
             const t = tonScore(e.s);
             return (
-              <div key={e.t} className="flex items-center gap-3.5 rounded-2xl bg-stone-100 px-4 py-3.5">
-                <span className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center text-base font-bold" style={{ background: t.bg, color: t.fg }}>{e.s}</span>
+              <div key={e.t} className="flex items-center gap-3 rounded-xl px-3 py-2.5 odd:bg-stone-100">
+                <span className="w-10 h-10 shrink-0 rounded-lg grid place-items-center text-[15px] font-bold tabular-nums" style={{ background: t.bg, color: t.fg }}>{e.s}</span>
                 <div className="min-w-0">
-                  <div className="text-[15px] font-semibold truncate">{e.t}</div>
-                  <div className="text-[13px] text-stone-600">{e.b} · <span style={{ color: t.fg }} className="font-semibold">{t.label.toLowerCase()}</span></div>
+                  <div className="text-[14.5px] font-semibold truncate">{e.t}</div>
+                  <div className="text-[12.5px] text-stone-500 truncate">{e.b}</div>
                 </div>
               </div>
             );
           })}
         </div>
-        <div className="flex sm:hidden gap-2 flex-wrap">
-          {[88, 58, 34].map((s) => { const t = tonScore(s); return <span key={s} className="puce font-semibold" style={{ background: t.bg, color: t.fg }}>{s} {t.label.toLowerCase().replace(" match", "")}</span>; })}
-        </div>
       </div>
-      <div className="hidden sm:flex gap-7 text-sm text-stone-600">
-        <span><b className="text-ink font-semibold">23</b> sources</span>
-        <span><b className="text-ink font-semibold">6 h</b> chaque matin</span>
-        <span><b className="text-ink font-semibold">1 clic</b> pour adapter ton CV</span>
-      </div>
+      <ol className="relative hidden sm:grid grid-cols-3 gap-5 m-0 p-0 list-none border-t border-white/15 pt-6">
+        {etapes.map(([t, d], i) => (
+          <li key={t} className="min-w-0">
+            <span className="text-[12px] font-bold text-stone-500 tabular-nums">0{i + 1}</span>
+            <p className="m-0 mt-1 text-[15px] font-semibold">{t}</p>
+            <p className="m-0 mt-1 text-[13px] text-stone-400 leading-snug">{d}</p>
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }
@@ -186,8 +191,8 @@ function Login() {
                   <label htmlFor="pwd" className="etiquette">Mot de passe</label>
                   {mode === "connexion" && <button type="button" onClick={() => changer("oubli")} className="text-[13.5px] underline underline-offset-[3px] hover:text-stone-600">Mot de passe oublié ?</button>}
                 </div>
-                <input id="pwd" value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder={mode === "inscription" ? "6 caractères minimum" : ""}
-                  autoComplete={mode === "connexion" ? "current-password" : "new-password"} className="champ" />
+                <ChampMotDePasse id="pwd" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === "inscription" ? "6 caractères minimum" : ""}
+                  autoComplete={mode === "connexion" ? "current-password" : "new-password"} />
               </div>
             )}
           </div>
@@ -199,7 +204,7 @@ function Login() {
           </button>
           {mode === "oubli"
             ? <button type="button" onClick={() => changer("connexion")} className="text-sm text-stone-600 hover:text-ink">← Revenir à la connexion</button>
-            : <p className="m-0 text-center text-[13px] text-stone-600">Tes données restent privées · synchronisé sur ordi et téléphone</p>}
+            : <p className="m-0 text-center text-[13px] text-stone-600">Tes données restent privées · synchronisées sur ordi et téléphone</p>}
         </form>
       </section>
     </div>
@@ -228,7 +233,7 @@ function NouveauMotDePasse({ onFini }) {
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="npwd" className="etiquette">Nouveau mot de passe</label>
-          <input id="npwd" value={pwd} onChange={(e) => setPwd(e.target.value)} type="password" autoComplete="new-password" className="champ" />
+          <ChampMotDePasse id="npwd" value={pwd} onChange={(e) => setPwd(e.target.value)} autoComplete="new-password" />
         </div>
         {err && <p role="alert" className="m-0 text-sm rounded-xl p-3.5 bg-red-50 text-red-800">{err}</p>}
         <button type="submit" disabled={pwd.length < 6 || loading} className="btn-noir h-[54px] text-base rounded-2xl">{loading ? "…" : "Enregistrer"}</button>
@@ -537,7 +542,7 @@ function Dashboard({ userId, email }) {
       <main className="max-w-6xl mx-auto px-4 sm:px-8 pt-2">
         {err && <div role="alert" className="mb-5 px-4 py-3.5 rounded-xl bg-red-50 text-red-800 text-sm">{err}</div>}
 
-        {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} />}
+        {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
         {tab === "radar" && <Radar onAdapter={adapterDepuisRadar} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} />}
 
         {tab === "analyse" && (
