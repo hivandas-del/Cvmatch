@@ -107,7 +107,7 @@ export async function declencherProfil() {
 }
 
 export async function chargerJournal() {
-  const { data } = await supabase.from("collect_runs").select("source, started_at, fetched, error").order("started_at", { ascending: false }).limit(150);
+  const { data } = await supabase.from("collect_runs").select("source, started_at, fetched, error").order("started_at", { ascending: false }).limit(400);
   return data ?? [];
 }
 export async function chargerSites() {
