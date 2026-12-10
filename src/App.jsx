@@ -444,14 +444,6 @@ function Dashboard({ userId, email }) {
   // ---------- passerelles depuis le radar ----------
   const contratDe = (c) => (CONTRATS.includes(c) ? c : "CDI");
   const annonceDe = (o) => [o.title, [o.company, o.location].filter(Boolean).join(" — "), "", o.description || ""].join("\n");
-  async function adapterDepuisRadar(r) {
-    const o = r.job_offers ?? {};
-    setEntreprise(o.company || ""); setPoste(o.title || ""); setContrat(contratDe(o.contract));
-    setAnnonce(annonceDe(o));
-    setOffreAnalyse(r.offer_id || null);
-    // Le CV du profil (celui du radar) sert de base, sauf si un autre CV est déjà chargé.
-    await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: annonceDe(o) });
-  }
   const suivreDepuisRadar = (r, statut = "À postuler", extra = {}) => {
     const o = r.job_offers ?? {};
     return inserer({
@@ -550,7 +542,7 @@ function Dashboard({ userId, email }) {
         {err && <div role="alert" className="mb-5 px-4 py-3.5 rounded-xl bg-red-50 text-red-800 text-sm">{err}</div>}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
-        {tab === "radar" && <Radar onAdapter={adapterDepuisRadar} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} />}
+        {tab === "radar" && <Radar onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} />}
 
         {tab === "analyse" && (
           <div className="flex flex-col gap-5">
