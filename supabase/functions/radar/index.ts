@@ -631,6 +631,12 @@ async function collect(db: SupabaseClient, scope: Scope = "all", part = 0, parts
       const { error: e } = await db.from("job_offers").upsert(list.slice(i, i + 300), { onConflict: "dedup_key", ignoreDuplicates: true });
       if (e && !error) error = e.message;
     }
+    // Offres déjà connues : l'upsert ci-dessus les ignore, on note juste qu'elles sont toujours en ligne.
+    // Sert au cron « radar-offres-perimees » : une offre d'un site carrières qui n'y est plus = offre fermée.
+    const keys = list.map((r) => r.dedup_key);
+    for (let i = 0; i < keys.length; i += 100) {
+      await db.from("job_offers").update({ last_seen_at: new Date().toISOString() }).in("dedup_key", keys.slice(i, i + 100));
+    }
     summary[name] = { fetched: offers.length, ...(error ? { error } : {}) };
     await db.from("collect_runs").insert({ source: name, started_at: started, finished_at: new Date().toISOString(), fetched: offers.length, error });
     if (siteId) await db.from("career_sites").update(error ? { last_error: error } : { last_ok_at: new Date().toISOString(), last_error: null }).eq("id", siteId);
@@ -671,16 +677,21 @@ function minYearsRequired(desc: string): number | null {
   return ok.length ? Math.min(...ok) : null;
 }
 
-// Même seuil que le cron SQL « radar-offres-perimees » (qui écarte les offres qui vieillissent ensuite).
-const AGE_MAX_JOURS = 60;
+// Mêmes seuils que le cron SQL « radar-offres-perimees » (qui écarte les offres qui vieillissent ensuite).
+// Après un mois, une offre a déjà reçu des centaines de candidatures : on ne la montre plus, sauf les VIE
+// (peu de candidats, processus long) gardés 2 mois.
+const AGE_MAX_JOURS = 30;
+const AGE_MAX_JOURS_VIE = 60;
 
 function evaluate(o: any, brief: any) {
-  if (Date.now() - new Date(o.posted_at ?? o.first_seen_at).getTime() > AGE_MAX_JOURS * 86400000) return { excluded: "Publiée il y a plus de 2 mois" };
+  const isVIE = o.contract === "VIE" || isVIEText(o.title);
+  const age = Date.now() - new Date(o.posted_at ?? o.first_seen_at).getTime();
+  if (isVIE && age > AGE_MAX_JOURS_VIE * 86400000) return { excluded: "Publiée il y a plus de 2 mois" };
+  if (!isVIE && age > AGE_MAX_JOURS * 86400000) return { excluded: "Publiée il y a plus d'un mois" };
   const title = norm(o.title);
   const text = `${title} ${norm(o.description)}`;
   const loc = norm(o.location);
   const country = (o.country ?? countryFromLocation(o.location) ?? "").toUpperCase();
-  const isVIE = o.contract === "VIE" || isVIEText(o.title);
 
   // piste
   let piste: string | null = null;
