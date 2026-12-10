@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import {
-  supabase, callClaude, inscription, connexion, deconnexion, motDePasseOublie, nouveauMotDePasse,
+  supabase, inscription, connexion, deconnexion, motDePasseOublie, nouveauMotDePasse,
   chargerCandidatures, ajouterCandidature, majCandidature, supprimerCandidature, chargerProfil,
   creerAdaptation, chargerAdaptations, chargerAdaptation, declencherAdaptation, relancerAdaptation, supprimerAdaptation,
   creerAnalyse, chargerAnalyses, chargerAnalyse, declencherAnalyse, relancerAnalyse, supprimerAnalyse,
@@ -282,7 +282,6 @@ function Dashboard({ userId, email }) {
   const [courante, setCourante] = useState(null);
   const [raisons, setRaisons] = useState({});
   const [adaptChargement, setAdaptChargement] = useState(true);
-  const [message, setMessage] = useState(null);
   const [loading, setLoading] = useState("");
   const [err, setErr] = useState("");
   const [copie, setCopie] = useState("");
@@ -290,7 +289,6 @@ function Dashboard({ userId, email }) {
   const [candidatures, setCandidatures] = useState([]);
   const [fContrat, setFContrat] = useState("Tous");
   const [fStatut, setFStatut] = useState("Tous");
-  const [ajoutTexte, setAjoutTexte] = useState("");
 
   useEffect(() => { chargerCandidatures().then(setCandidatures).catch(() => setErr("Chargement impossible.")); }, []);
   // Le CV du profil sert de CV par défaut partout (Analyse, Adapter mon CV) ; sans profil, on commence par là.
@@ -332,7 +330,7 @@ function Dashboard({ userId, email }) {
   const ficheAnalyse = analyses.find((a) => a.id === analyseId) || null;
   const analyse = ficheAnalyse?.statut === "pret" ? ficheAnalyse.resultat : null;
 
-  const aller = (t) => { setTab(t); setMenu(false); window.scrollTo({ top: 0 }); };
+  const aller = (t) => { setTab(t); setMenu(false); setErr(""); window.scrollTo({ top: 0 }); };
   // Menu compte : se ferme au clic à côté ou avec Échap.
   const menuRef = useRef(null);
   useEffect(() => {
@@ -355,12 +353,6 @@ function Dashboard({ userId, email }) {
       else { setCv(txt); setCvNom(f.name); }
     } catch (e2) { setErr(String(e2.message || e2)); }
     finally { setCvLoading(false); }
-  }
-
-  async function run(kind, fn) {
-    setErr(""); setLoading(kind);
-    try { await fn(); } catch { setErr("Requête échouée. Vérifie les champs, ou que l'IA est bien configurée (clé Anthropic)."); }
-    finally { setLoading(""); }
   }
 
   // ---------- Analyser la compatibilité : file d'attente + tâche Claude (abonnement, pas de clé API) ----------
@@ -427,16 +419,8 @@ function Dashboard({ userId, email }) {
     try { await supprimerAdaptation(id); } catch { setErr("Suppression impossible."); }
   }
 
-  const lancerMessage = () => run("message", async () => {
-    setMessage(null); aller("message");
-    const r = await callClaude(
-      "Tu rédiges des messages LinkedIn de candidat à recruteur. Réponds UNIQUEMENT avec un objet JSON valide, sans backticks.",
-      `Rédige un message LinkedIn pour ${entreprise || "l'entreprise"}, poste ${poste || "visé"}.
-Contraintes STRICTES : dire que j'ai déjà postulé ; mettre en avant UNE chose précise que j'apporte (déduite du CV et de l'annonce) ; terminer par une question simple ; ton pro et chaleureux ; MOINS DE 90 MOTS.
-JSON exact : {"message":"<le message>"}
-CV:\n${cv}\nANNONCE:\n${annonce}`);
-    setMessage(r);
-  });
+  // Le message LinkedIn est écrit par la tâche « CV MATCH » avec l'analyse (pas de clé API).
+  const message = analyse?.message || null;
 
   async function inserer(obj) {
     const ligne = await ajouterCandidature({ ...obj, user_id: userId });
@@ -449,7 +433,7 @@ CV:\n${cv}\nANNONCE:\n${annonce}`);
     const o = r.job_offers ?? {};
     setEntreprise(o.company || ""); setPoste(o.title || ""); setContrat(contratDe(o.contract));
     setAnnonce([o.title, [o.company, o.location].filter(Boolean).join(" — "), "", o.description || ""].join("\n"));
-    setMessage(null); setOffreAnalyse(r.offer_id || null);
+    setOffreAnalyse(r.offer_id || null);
     const ann = [o.title, [o.company, o.location].filter(Boolean).join(" — "), "", o.description || ""].join("\n");
     // Le CV du profil (celui du radar) sert de base, sauf si un autre CV est déjà chargé.
     await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: ann });
@@ -467,18 +451,6 @@ CV:\n${cv}\nANNONCE:\n${annonce}`);
   });
   const ligneVide = () => inserer({
     entreprise: "—", poste: "—", contrat: "CDI", canal: "—", contact: "", statut: "À postuler", score: null, source: "manuel",
-  });
-  const ajoutRapide = () => run("ajout", async () => {
-    const r = await callClaude(
-      "Tu extrais des infos d'offres d'emploi. Réponds UNIQUEMENT avec un objet JSON valide, sans backticks.",
-      `Extrais de ce texte : {"entreprise":"<ou —>","poste":"<ou —>","contrat":"<CDI, VIE, Graduate Program, Stage, Alternance ou CDD>"}. Si manque, "—".
-TEXTE:\n${ajoutTexte}`);
-    await inserer({
-      entreprise: r.entreprise || "—", poste: r.poste || "—",
-      contrat: CONTRATS.includes(r.contrat) ? r.contrat : "CDI",
-      canal: "—", contact: "", statut: "Envoyée", score: null, source: "manuel",
-    });
-    setAjoutTexte("");
   });
 
   async function maj(id, k, v) {
@@ -618,7 +590,7 @@ TEXTE:\n${ajoutTexte}`);
                 <div><p className="m-0 mb-2.5 text-sm font-semibold">Conseils</p><ul className="m-0 p-0 list-none flex flex-col gap-2">{(analyse.conseils || []).map((c, i) => <li key={i} className="text-[15px] flex gap-2.5"><span className="text-stone-400">→</span><span>{c}</span></li>)}</ul></div>
                 <div className="flex flex-wrap gap-2">
                   <button onClick={lancerRefonte} className="btn-noir">Réécrire mon CV</button>
-                  <button onClick={lancerMessage} className="btn-gris">Rédiger le message LinkedIn</button>
+                  {message && <button onClick={() => aller("message")} className="btn-gris">Voir le message LinkedIn</button>}
                   <button onClick={ajouterDepuisAnalyse} className="btn-gris">Ajouter au suivi</button>
                 </div>
               </div>
@@ -634,16 +606,15 @@ TEXTE:\n${ajoutTexte}`);
         {tab === "message" && (
           <div>
             {titrePage("Message LinkedIn", "Un message court pour relancer le recruteur après ta candidature.")}
-            {!message && loading !== "message" && <Vide>Lance une analyse puis « Rédiger le message LinkedIn ».</Vide>}
-            {loading === "message" && <Vide>Rédaction en cours…</Vide>}
+            {!message && <Vide>Lance une analyse : Claude écrit le message LinkedIn avec.</Vide>}
             {message && (
               <div className="carte p-5 sm:p-7 flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-semibold tracking-[0.06em] uppercase text-stone-600">Message · {compterMots(message.message)} mots</span>
-                  <span className={`puce font-semibold ${compterMots(message.message) <= 90 ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"}`}>{compterMots(message.message) <= 90 ? "≤ 90 mots ✓" : "trop long"}</span>
+                  <span className="text-xs font-semibold tracking-[0.06em] uppercase text-stone-600">Message · {compterMots(message)} mots</span>
+                  <span className={`puce font-semibold ${compterMots(message) <= 90 ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"}`}>{compterMots(message) <= 90 ? "≤ 90 mots ✓" : "trop long"}</span>
                 </div>
-                <p className="m-0 text-[15px] leading-relaxed whitespace-pre-wrap p-4 rounded-xl bg-stone-100">{message.message}</p>
-                <button onClick={() => copier(message.message, "msg")} className="btn-noir self-start">{copie === "msg" ? "Copié ✓" : "Copier le message"}</button>
+                <p className="m-0 text-[15px] leading-relaxed whitespace-pre-wrap p-4 rounded-xl bg-stone-100">{message}</p>
+                <button onClick={() => copier(message, "msg")} className="btn-noir self-start">{copie === "msg" ? "Copié ✓" : "Copier le message"}</button>
                 <p className="m-0 text-[13px] text-stone-600">À toi de l'envoyer depuis LinkedIn — jamais en automatique, c'est ce qui protège ton compte.</p>
               </div>
             )}
@@ -667,11 +638,6 @@ TEXTE:\n${ajoutTexte}`);
                 </div>
               </div>
             )}
-            <div className="carte p-5 flex flex-col gap-3">
-              <div><p className="m-0 text-[15px] font-semibold">Ajout rapide</p><p className="mt-1 mb-0 text-sm text-stone-600">Colle le texte de l'offre : l'IA remplit entreprise, poste et contrat.</p></div>
-              <textarea value={ajoutTexte} onChange={(e) => setAjoutTexte(e.target.value)} rows={3} placeholder="Colle l'offre ici…" className="zone" aria-label="Texte de l'offre" />
-              <button onClick={ajoutRapide} disabled={loading || !ajoutTexte} className="btn-noir self-start">{loading === "ajout" ? "Extraction…" : "Ajouter automatiquement"}</button>
-            </div>
             <div className="flex gap-2 items-center">
               <button onClick={ligneVide} className="btn-blanc btn-sm shrink-0">+ Ligne</button>
               <div className="flex gap-2 ml-auto min-w-0">
@@ -680,7 +646,7 @@ TEXTE:\n${ajoutTexte}`);
               </div>
             </div>
             {filtrees.length === 0 ? (
-              <Vide>Aucune candidature. Ajoute une ligne, utilise l'ajout rapide ou « Ajouter au suivi » depuis une offre.</Vide>
+              <Vide>Aucune candidature. Ajoute une ligne ou « Suivre » depuis une offre.</Vide>
             ) : (<>
               {/* Mobile : une carte par candidature */}
               <ul className="md:hidden m-0 p-0 list-none flex flex-col gap-2.5">

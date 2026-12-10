@@ -221,19 +221,3 @@ export async function declencherAnalyse(id) {
   if (!res.ok) return { declenche: false, raison: out.error || `http_${res.status}` };
   return out;
 }
-
-// ---------- IA (via Edge Function, clé secrète côté serveur) ----------
-export async function callClaude(system, user) {
-  const { data: { session } } = await supabase.auth.getSession();
-  const res = await fetch(`${URL}/functions/v1/claude`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${session?.access_token}`,
-    },
-    body: JSON.stringify({ system, user }),
-  });
-  if (!res.ok) throw new Error("Edge function error");
-  const { text } = await res.json();
-  return JSON.parse(text.replace(/```json/g, "").replace(/```/g, "").trim());
-}
