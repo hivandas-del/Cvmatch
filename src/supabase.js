@@ -29,6 +29,11 @@ export async function ajouterCandidature(c) {
   if (error) throw error;
   return data;
 }
+export async function chargerCandidature(id) {
+  const { data, error } = await supabase.from("candidatures").select("*").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data;
+}
 export async function majCandidature(id, patch) {
   const { error } = await supabase.from("candidatures").update(patch).eq("id", id);
   if (error) throw error;

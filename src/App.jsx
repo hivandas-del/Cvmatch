@@ -10,6 +10,7 @@ import { extraireTexte } from "./extract";
 import Radar from "./Radar";
 import Refonte from "./Refonte";
 import Profil from "./Profil";
+import Direct from "./Direct";
 import { ChampMotDePasse, messageErreur } from "./Compte";
 import { tonScore, initiales } from "./ui";
 
@@ -295,6 +296,7 @@ function Dashboard({ userId, email }) {
   const [copie, setCopie] = useState("");
 
   const [candidatures, setCandidatures] = useState([]);
+  const [direct, setDirect] = useState(null); // candidature suivie en direct (« Postuler pour moi »)
   const [fContrat, setFContrat] = useState("Tous");
   const [fStatut, setFStatut] = useState("Tous");
 
@@ -436,6 +438,7 @@ function Dashboard({ userId, email }) {
   async function inserer(obj) {
     const ligne = await ajouterCandidature({ ...obj, user_id: userId });
     setCandidatures((c) => [ligne, ...c]);
+    return ligne;
   }
 
   // ---------- passerelles depuis le radar ----------
@@ -463,8 +466,12 @@ function Dashboard({ userId, email }) {
     const a = adaptations.find((x) => x.offer_id === r.offer_id && x.statut !== "erreur")
       || await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: annonceDe(o), ouvrir: false });
     if (!a) throw new Error("adaptation impossible");
-    await suivreDepuisRadar(r, "À postuler", { offer_id: r.offer_id, adaptation_id: a.id });
+    const ligne = await suivreDepuisRadar(r, "À postuler", { offer_id: r.offer_id, adaptation_id: a.id });
+    setDirect(ligne.id);
   }
+  // Offre déjà confiée à « Postuler pour moi » : id de sa ligne du Suivi, pour rouvrir le direct.
+  const directDe = (offerId) => candidatures.find((c) => c.offer_id === offerId && c.adaptation_id)?.id;
+  const majDirect = (id, l) => setCandidatures((cs) => (l ? cs.map((x) => (x.id === id ? l : x)) : cs.filter((x) => x.id !== id)));
   const ajouterDepuisAnalyse = () => inserer({
     entreprise: ficheAnalyse?.entreprise || entreprise || "—", poste: ficheAnalyse?.poste || poste || "—", contrat,
     canal: "—", contact: "", statut: "À postuler", score: analyse ? analyse.score : null, source: "manuel",
@@ -543,7 +550,7 @@ function Dashboard({ userId, email }) {
         {err && <div role="alert" className="mb-5 px-4 py-3.5 rounded-xl bg-red-50 text-red-800 text-sm">{err}</div>}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
-        {tab === "radar" && <Radar onAdapter={adapterDepuisRadar} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} />}
+        {tab === "radar" && <Radar onAdapter={adapterDepuisRadar} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} />}
 
         {tab === "analyse" && (
           <div className="flex flex-col gap-5">
@@ -688,6 +695,7 @@ function Dashboard({ userId, email }) {
                         <select aria-label="Statut" value={c.statut} onChange={(e) => maj(c.id, "statut", e.target.value)} className={`h-9 text-[13px] font-semibold px-3 rounded-full border-0 outline-none cursor-pointer ${statutColor[c.statut]}`}>{STATUTS.map((s) => <option key={s} value={s}>{s}</option>)}</select>
                         <select aria-label="Contrat" value={c.contrat} onChange={(e) => maj(c.id, "contrat", e.target.value)} className="h-9 px-3 rounded-full bg-stone-100 text-[13px] outline-none cursor-pointer">{CONTRATS.map((x) => <option key={x}>{x}</option>)}</select>
                         <input aria-label="Date" type="date" value={c.date_candidature} onChange={(e) => maj(c.id, "date_candidature", e.target.value)} className="h-9 px-3 rounded-full bg-stone-100 text-[13px] outline-none" />
+                        {c.adaptation_id && <button onClick={() => setDirect(c.id)} className="h-9 px-3 rounded-full bg-ink text-white text-[13px] font-semibold">Voir en direct</button>}
                       </div>
                     </li>
                   );
@@ -706,7 +714,8 @@ function Dashboard({ userId, email }) {
                       return (
                         <tr key={c.id} className="border-t border-stone-100">
                           <td className="px-4 py-2.5"><input aria-label="Entreprise" value={c.entreprise} onChange={(e) => maj(c.id, "entreprise", e.target.value)} className="w-full bg-transparent outline-none font-semibold" /></td>
-                          <td className="px-3 py-2.5"><input aria-label="Poste" value={c.poste} onChange={(e) => maj(c.id, "poste", e.target.value)} className="w-full bg-transparent outline-none text-stone-700" /></td>
+                          <td className="px-3 py-2.5"><input aria-label="Poste" value={c.poste} onChange={(e) => maj(c.id, "poste", e.target.value)} className="w-full bg-transparent outline-none text-stone-700" />
+                            {c.adaptation_id && <button onClick={() => setDirect(c.id)} className="text-[12px] font-semibold underline underline-offset-2 text-stone-500 hover:text-ink">Postuler pour moi · voir en direct</button>}</td>
                           <td className="px-3 py-2.5"><select aria-label="Contrat" value={c.contrat} onChange={(e) => maj(c.id, "contrat", e.target.value)} className="bg-transparent outline-none text-[13px] cursor-pointer">{CONTRATS.map((x) => <option key={x}>{x}</option>)}</select></td>
                           <td className="px-3 py-2.5"><input aria-label="Date" type="date" value={c.date_candidature} onChange={(e) => maj(c.id, "date_candidature", e.target.value)} className="bg-transparent outline-none text-stone-600 text-[13px]" /></td>
                           <td className="px-3 py-2.5"><select aria-label="Canal" value={c.canal} onChange={(e) => maj(c.id, "canal", e.target.value)} className="bg-transparent outline-none text-[13px] cursor-pointer">{CANAUX.map((x) => <option key={x}>{x}</option>)}</select></td>
@@ -724,6 +733,8 @@ function Dashboard({ userId, email }) {
           </div>
         )}
       </main>
+
+      {direct && <Direct id={direct} onFermer={() => setDirect(null)} onMaj={majDirect} />}
 
       {/* Barre d'onglets mobile */}
       <nav aria-label="Principal" className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-stone-200 grid grid-cols-5" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>

@@ -1,10 +1,11 @@
 // Relais « Postuler pour moi » : tourne en fond sur le PC d'Hivan (lancé à l'ouverture de session).
-// Toutes les minutes, lit la file de CVMatch. Pour chaque candidature « À postuler » dont le CV adapté est prêt :
+// Toutes les 15 s, lit la file de CVMatch. Pour chaque candidature « À postuler » dont le CV adapté est prêt :
 // PDF du CV (cv-pdf.mjs), puis Claude avec Claude in Chrome remplit ET envoie le formulaire (le clic sur le bouton
 // vaut accord d'Hivan pour cette offre). Notif ntfy à chaque issue. Ne coûte aucun token tant que la file est vide.
 //   node scripts/relais.mjs          boucle (ce que lance la tâche Windows)
 //   node scripts/relais.mjs --une    un seul passage puis sortie (test)
-import { spawnSync, execFileSync } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
+import { createInterface } from "node:readline";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -15,7 +16,7 @@ if (!SECRET) { console.error("CVMATCH_RELAIS_SECRET absent du .env"); process.ex
 
 const ETAT = resolve(RACINE, "candidatures", "relais.json");   // essais par candidature
 const JOURNAL = resolve(RACINE, "candidatures", "relais.log");
-const ATTENTE_MIN = 30, ESSAIS_MAX = 3;
+const ATTENTE_MIN = 30, ESSAIS_MAX = 3, TOUR_S = 15;
 mkdirSync(resolve(RACINE, "candidatures"), { recursive: true });
 const log = (m) => { const l = `${new Date().toLocaleString("fr-FR")} ${m}`; console.log(l); appendFileSync(JOURNAL, l + "\n"); };
 const etat = existsSync(ETAT) ? JSON.parse(readFileSync(ETAT, "utf8")) : {};
@@ -81,38 +82,82 @@ ${c.cv_text || ""}
 ANNONCE :
 ${c.annonce || ""}
 
+Hivan suit en direct dans CVMatch : à chaque grande étape (formulaire trouvé, remplissage, CV joint, juste avant
+d'envoyer, ou ce qui bloque), écris une ligne seule « ETAPE: <phrase courte, tutoiement> », ex. « ETAPE: Je remplis ton identité ».
+
 Ta DERNIÈRE ligne de réponse, seule, exactement sous cette forme :
 RESULTAT {"issue":"envoyee", "fermee" ou "bloquee","site":"domaine du formulaire","raison":"courte, en français : ce qu'Hivan doit faire si bloquée"}`;
+}
+
+// Ce qu'Hivan voit en direct dans CVMatch (candidatures.relais) : une étape par changement.
+const hote = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return "la page"; } };
+function etapeOutil(nom, input = {}) {
+  const n = nom.replace("mcp__claude-in-chrome__", "");
+  if (n === "navigate" && input.url) return `J'ouvre ${hote(input.url)}`;
+  if (n === "file_upload") return "Je joins ton CV (PDF)";
+  if (n === "form_input" || (n === "computer" && input.action === "type")) return "Je remplis tes informations";
+}
+
+// Claude en flux (stream-json) : chaque outil utilisé et chaque ligne « ETAPE: » deviennent une étape visible.
+function lancerClaude(texte, etape) {
+  return new Promise((fin) => {
+    const p = spawn("claude", ["-p", "--chrome", "--model", "sonnet", "--output-format", "stream-json", "--verbose",
+      "--allowedTools", "mcp__claude-in-chrome", "ToolSearch"], {
+      cwd: RACINE, shell: false,
+      // Compte Claude relié à l'extension Chrome (hivandas0) : CVMATCH_CLAUDE_CONFIG_DIR dans le .env
+      env: { ...process.env, ...(process.env.CVMATCH_CLAUDE_CONFIG_DIR && { CLAUDE_CONFIG_DIR: process.env.CVMATCH_CLAUDE_CONFIG_DIR }) },
+    });
+    let resultat = "", erreur = "", brut = "";
+    const minuteur = setTimeout(() => { erreur = "plus de 15 min"; p.kill(); }, 15 * 60e3);
+    p.stderr.on("data", (d) => { brut = (brut + d).slice(-2000); });
+    createInterface({ input: p.stdout }).on("line", (l) => {
+      let ev; try { ev = JSON.parse(l); } catch { brut = (brut + l).slice(-2000); return; }
+      if (ev.type === "result") resultat = ev.result || "";
+      if (ev.type !== "assistant") return;
+      for (const b of ev.message?.content || []) {
+        if (b.type === "tool_use") { const x = etapeOutil(b.name, b.input); if (x) etape(x); }
+        if (b.type === "text") for (const m of b.text.matchAll(/^ETAPE:\s*(.+)$/gm)) etape(m[1].trim());
+      }
+    });
+    p.on("error", (e) => { erreur = e.message; });
+    p.on("close", () => { clearTimeout(minuteur); fin({ resultat, erreur, brut }); });
+    p.stdin.end(texte);
+  });
 }
 
 async function postuler(c) {
   const e = (etat[c.candidature_id] ||= { essais: 0 });
   e.essais++; e.dernier = Date.now(); garder();
   log(`→ ${c.entreprise} — ${c.poste} (essai ${e.essais})`);
+  const direct = { essai: e.essais, etapes: [], url: c.url };
+  const publier = () => rpc("cvmatch_relais_etape", { p_candidature: c.candidature_id, p_relais: direct }).catch((err) => log(`  direct : ${err.message}`));
+  const etape = (x) => { if (direct.etapes.at(-1)?.x !== x) { direct.etapes.push({ t: new Date().toISOString(), x }); publier(); } };
 
+  etape("Je prépare le PDF de ton CV adapté");
   const pdf = resolve(RACINE, "candidatures", c.adaptation_id, `CV ${propre(c.nom)} - ${propre(c.poste)}.pdf`);
   try {
     execFileSync(process.execPath, [resolve(RACINE, "scripts", "cv-pdf.mjs"), c.adaptation_id, pdf], { stdio: "pipe" });
   } catch (err) {
     const pasConnecte = err.status === 2;
     log(`  PDF impossible (${pasConnecte ? "Chrome de CVMatch pas connecté" : err.message})`);
-    await notif(c.ntfy, "Postuler pour moi : CV pas généré", pasConnecte
-      ? "Sur le PC : node scripts/cv-pdf.mjs --connexion, connecte-toi à CVMatch, ferme la fenêtre."
-      : `Erreur PDF pour ${c.entreprise}. Je réessaie dans ${ATTENTE_MIN} min.`);
+    Object.assign(direct, { issue: "bloquee", raison: pasConnecte
+      ? "Le Chrome de CVMatch n'est pas connecté : sur le PC, node scripts/cv-pdf.mjs --connexion, connecte-toi, ferme la fenêtre."
+      : `Le PDF du CV n'a pas pu être généré. Je réessaie dans ${ATTENTE_MIN} min.` });
+    await publier();
+    await notif(c.ntfy, "Postuler pour moi : CV pas généré", direct.raison);
     return;
   }
 
-  const r = spawnSync("claude", ["-p", "--chrome", "--model", "sonnet", "--allowedTools", "mcp__claude-in-chrome", "ToolSearch"], {
-    input: consigne(c, pdf), encoding: "utf8", cwd: RACINE,
-    // Compte Claude relié à l'extension Chrome (hivandas0) : CVMATCH_CLAUDE_CONFIG_DIR dans le .env
-    env: { ...process.env, ...(process.env.CVMATCH_CLAUDE_CONFIG_DIR && { CLAUDE_CONFIG_DIR: process.env.CVMATCH_CLAUDE_CONFIG_DIR }) }, timeout: 15 * 60e3, maxBuffer: 20e6, shell: false,
-  });
-  const sortie = `${r.stdout || ""}`;
-  const m = sortie.match(/RESULTAT\s*(\{.*\})\s*$/m);
-  let res = { issue: "bloquee", raison: r.error ? `Claude n'a pas pu tourner (${r.error.message})` : "pas de résultat lisible" };
+  etape("J'ouvre l'offre dans Chrome");
+  const r = await lancerClaude(consigne(c, pdf), etape);
+  const m = r.resultat.match(/RESULTAT\s*(\{.*\})\s*$/m);
+  let res = { issue: "bloquee", raison: r.erreur ? `Claude n'a pas pu finir (${r.erreur})` : "Claude s'est arrêté sans dire où il en était." };
   try { if (m) res = JSON.parse(m[1]); } catch {}
   log(`  ${res.issue} · ${res.site || "?"} · ${res.raison || ""}`);
-  if (!m) log(`  sortie : ${(sortie || r.stderr || "").slice(-600).replace(/\s+/g, " ")}`);
+  if (!m) log(`  sortie : ${(r.resultat || r.brut).slice(-600).replace(/\s+/g, " ")}`);
+  const dernier = res.issue === "bloquee" && e.essais >= ESSAIS_MAX;
+  Object.assign(direct, { issue: dernier ? "abandon" : res.issue, raison: res.raison || "", site: res.site || "" });
+  await publier();
 
   if (res.issue === "envoyee") {
     e.fin = "envoyee"; garder();
@@ -123,10 +168,9 @@ async function postuler(c) {
     await rpc("cvmatch_relais_fermee", { p_candidature: c.candidature_id });
     await notif(c.ntfy, `Offre plus en ligne : ${c.entreprise}`, `${c.poste}\nRetirée de tes offres et du Suivi.`, c.url);
   } else {
-    const dernier = e.essais >= ESSAIS_MAX;
     if (dernier) { e.fin = "abandon"; garder(); }
     await notif(c.ntfy, `${dernier ? "À faire toi-même" : "Bloqué"} : ${c.entreprise}`,
-      `${c.poste}\n${res.raison || "Bloqué."}\n${dernier ? "J'arrête de réessayer." : `L'onglet est resté ouvert dans Chrome. Je réessaie dans ${ATTENTE_MIN} min.`}`, c.url);
+      `${c.poste}\n${res.raison || "Bloqué."}\n${dernier ? "J'arrête de réessayer." : `L'onglet est resté ouvert dans Chrome. Je réessaie dans ${ATTENTE_MIN} min (ou tout de suite avec « C'est fait, réessaie » dans CVMatch).`}`, c.url);
   }
 }
 
@@ -134,8 +178,10 @@ async function passage() {
   const file = await rpc("cvmatch_relais_file", {});
   for (const c of file) {
     const e = etat[c.candidature_id];
-    if (c.cv_statut !== "pret" || e?.fin) continue;
-    if (e && Date.now() - e.dernier < ATTENTE_MIN * 60e3) continue;
+    if (c.cv_statut !== "pret") continue;
+    // « C'est fait, réessaie » dans CVMatch : on repart tout de suite, même après 3 essais.
+    if (c.relais?.relancer) etat[c.candidature_id] = { essais: 0 };
+    else if (e?.fin || (e && Date.now() - e.dernier < ATTENTE_MIN * 60e3)) continue;
     await postuler(c);
   }
 }
@@ -145,6 +191,6 @@ else {
   log("Relais démarré");
   for (;;) {
     try { await passage(); } catch (err) { log(`erreur : ${err.message}`); }
-    await new Promise((ok) => setTimeout(ok, 60e3));
+    await new Promise((ok) => setTimeout(ok, TOUR_S * 1e3));
   }
 }
