@@ -8,7 +8,8 @@ PARTIE 0 — Analyser la compatibilité (Hivan attend le résultat à l'écran :
 2. select public.cvmatch_analyse_marquer(array['<id1>','<id2>']::uuid[], 'en_cours');
 3. Pour chaque demande, compare le CV (cv_text) à l'annonce. Note de 0 à 100 avec LE MÊME barème que le radar d'offres : métier visé (titres du brief), niveau (experience_max, disponibilite), stack, secteur (bonus du brief), langue (français natif, anglais B2, turc B2 ; langue locale exigée = gros frein), zone (pistes du brief ; hors zones = frein), visa. 85+ presque tout coche ; 70-84 très bon ; 50-69 partiel ; <50 hors cible. Honnête, pas complaisant. Si score_base n'est pas null, reprends-le tel quel comme score (même offre = même note).
    N'invente rien : « presentes » ne contient que ce qui est réellement dans le CV ; « manquantes » ce que l'annonce demande et que le CV ne montre pas. Réponse en français.
-   Résultat : {"score":0,"verdict":"6 à 10 mots","resume":"une phrase","presentes":["6 à 12 mots-clés ou compétences du CV qui matchent l'annonce"],"manquantes":["3 à 8 attendus absents du CV"],"conseils":["3 à 5 conseils concrets pour cette candidature, tirés du CV"]}
+   Résultat : {"score":0,"verdict":"6 à 10 mots","resume":"une phrase","presentes":["6 à 12 mots-clés ou compétences du CV qui matchent l'annonce"],"manquantes":["3 à 8 attendus absents du CV"],"conseils":["3 à 5 conseils concrets pour cette candidature, tirés du CV"],"message":"message LinkedIn au recruteur"}
+   « message » : dit qu'il a déjà postulé, met en avant UNE chose précise qu'il apporte (tirée du CV et de l'annonce), finit par une question simple ; ton pro et chaleureux ; moins de 90 mots ; langue de l'annonce.
 4. Une écriture par demande (JSON entre $an$ … $an$, pas besoin d'échapper les apostrophes) :
    select public.cvmatch_analyse_ecrire('<id>', $an${…}$an$::jsonb);
    En cas d'échec : select public.cvmatch_analyse_marquer(array['<id>']::uuid[], 'erreur', '<raison courte>');
