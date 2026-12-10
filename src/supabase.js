@@ -52,7 +52,7 @@ export async function chargerOffres() {
   for (let page = 0; ; page++) {
     const { data, error } = await supabase
       .from("offer_matches")
-      .select(`offer_id, piste, prescore, score, score_cv_adapte, verdict, reasons, scored_by, status, created_at, job_offers(${CHAMPS_OFFRE})`)
+      .select(`offer_id, piste, prescore, score, score_cv_adapte, verdict, reasons, scored_by, status, liked, created_at, job_offers(${CHAMPS_OFFRE})`)
       .neq("status", "exclu")
       .order("created_at", { ascending: false })
       .order("offer_id") // un lot inséré d'un coup a le même created_at : sans ça, les pages se chevauchent
