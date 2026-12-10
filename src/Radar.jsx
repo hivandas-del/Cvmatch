@@ -142,7 +142,7 @@ function PanneauFiltres({ f, setF, options, total, onFermer }) {
 const lienPostuler = (o) =>
   o.url || `https://www.google.com/search?q=${encodeURIComponent([o.title, o.company, "candidature"].filter(Boolean).join(" "))}`;
 
-function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onPourMoi, onIgnorer, onRestaurer, onLien }) {
+function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onPourMoi, onDirect, onIgnorer, onRestaurer, onLien }) {
   const o = r.job_offers ?? {};
   const [vientDePostuler, setVientDePostuler] = useState(false);
   const [enFile, setEnFile] = useState(false);
@@ -210,7 +210,9 @@ function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onPourM
             : <button onClick={onIgnorer} className="ml-auto shrink-0 hover:text-red-700">Pas pour moi</button>}
         </div>
         {suivie
-          ? <span className="btn h-12 w-full bg-green-50 text-green-800">Dans ton suivi ✓</span>
+          ? onDirect
+            ? <button onClick={onDirect} className="btn h-12 w-full bg-green-50 text-green-800 hover:bg-green-100">Voir où en est ta candidature</button>
+            : <span className="btn h-12 w-full bg-green-50 text-green-800">Dans ton suivi ✓</span>
           : <button onClick={async () => { setEnFile(true); await onPourMoi(); setEnFile(false); }} disabled={enFile}
               title="Claude adapte ton CV, puis ton PC remplit et envoie la candidature tout seul (notif à l'envoi)" className="btn-noir w-full">
               {enFile ? "Mise en file…" : "Postuler pour moi"}
@@ -336,7 +338,7 @@ function Sources({ journal, sites, setSites, setMsg }) {
 // ---------- onglet principal ----------
 const selectCls = "h-11 flex-1 sm:flex-none min-w-0 px-3 rounded-xl bg-white text-sm font-semibold cursor-pointer outline-none";
 
-export default function Radar({ onAdapter, onSuivi, onPourMoi }) {
+export default function Radar({ onAdapter, onSuivi, onPourMoi, directDe, onDirect }) {
   const [rows, setRows] = useState([]);
   const [exclues, setExclues] = useState(0);
   const [journal, setJournal] = useState([]);
@@ -549,9 +551,10 @@ export default function Radar({ onAdapter, onSuivi, onPourMoi }) {
                 onPostule={async () => { try { await onSuivi(r, "Envoyée"); await statut(r, "ajoute"); setMsg("Candidature ajoutée au suivi (Envoyée)."); } catch { setMsg("Ajout au suivi impossible."); } }}
                 onPourMoi={async () => {
                   marquerVu(r);
-                  try { await onPourMoi(await avecDescription(r)); await statut(r, "ajoute"); setMsg("C'est parti : ton CV s'adapte, puis ton PC envoie la candidature (notif quand c'est fait, ou s'il bloque)."); }
+                  try { await onPourMoi(await avecDescription(r)); await statut(r, "ajoute"); }
                   catch { setMsg("Mise en file impossible (CV du profil ou annonce manquants ?)."); }
                 }}
+                onDirect={directDe(r.offer_id) && (() => onDirect(directDe(r.offer_id)))}
                 onIgnorer={() => statut(r, "ignore")}
                 onRestaurer={() => statut(r, "vu")} />
             ))}
