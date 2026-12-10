@@ -5,6 +5,7 @@
 @layer base {
   html { -webkit-text-size-adjust: 100%; }
   body { @apply bg-stone-100 text-ink font-sans antialiased; }
+  input::-ms-reveal, input::-ms-clear { display: none; } /* œil natif d'Edge : on a le nôtre */
   :focus-visible { @apply outline-none ring-2 ring-ink ring-offset-2 ring-offset-stone-100; }
 }
 
