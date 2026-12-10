@@ -41,6 +41,8 @@ const NOM_COURT = { "Business France VIE": "Business France", "Welcome to the Ju
 // Le pré-score (mots-clés) n'est JAMAIS une note : il sert seulement à choisir quelles offres l'IA lit en premier.
 const scoreOf = (r) => r.score_cv_adapte ?? (r.scored_by === "ia" ? r.score : null);
 const cleScore = (r) => scoreOf(r) ?? -1;
+// Dernières données chargées : l'onglet se démonte à chaque changement d'onglet, on évite d'attendre 14 requêtes au retour.
+let memo = null;
 function ilYa(d) {
   if (!d) return "";
   const h = Math.max(0, (Date.now() - new Date(d)) / 3600000);
@@ -351,8 +353,13 @@ export default function Radar({ onAdapter, onSuivi }) {
   async function recharger() {
     const [o, x, j, s] = await Promise.all([chargerOffres(), compterExclues(), chargerJournal(), chargerSites()]);
     setRows(o); setExclues(x); setJournal(j); setSites(s);
+    memo = { o, x, j, s };
   }
-  useEffect(() => { recharger().catch((e) => setMsg(e.message)).finally(() => setCharge(false)); }, []);
+  useEffect(() => {
+    // Retour sur l'onglet : on remontre tout de suite la dernière liste, puis on la rafraîchit en arrière-plan.
+    if (memo) { setRows(memo.o); setExclues(memo.x); setJournal(memo.j); setSites(memo.s); setCharge(false); }
+    recharger().catch((e) => setMsg(e.message)).finally(() => setCharge(false));
+  }, []);
   useEffect(() => { try { localStorage.setItem(CLE_FILTRES, JSON.stringify(f)); } catch { /* stockage indisponible */ } setNb(30); }, [f]);
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(""), 6000); return () => clearTimeout(t); }, [msg]);
 
@@ -456,8 +463,10 @@ export default function Radar({ onAdapter, onSuivi }) {
       <div className="flex flex-col lg:flex-row lg:items-end gap-5 pt-2">
         <div className="flex-1 min-w-0">
           <h1 className="m-0 text-[32px] sm:text-[48px] font-semibold tracking-[-0.04em] leading-[1.02]">
-            {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
-            <span className="text-stone-500">{actives.length} à regarder.</span>
+            {charge ? "Chargement des offres…" : <>
+              {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
+              <span className="text-stone-500">{actives.length} à regarder.</span>
+            </>}
           </h1>
           <p className="mt-4 mb-0 text-sm text-stone-600">
             {derniere ? `Dernière collecte ${ilYa(derniere)} · ${pl(sourcesActives, "source")} active${sourcesActives > 1 ? "s" : ""}` : "Aucune collecte pour l'instant"} · {pl(exclues, "offre")} écartée{exclues > 1 ? "s" : ""} automatiquement
