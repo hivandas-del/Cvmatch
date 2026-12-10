@@ -57,12 +57,13 @@ PARTIE 2 — Adapter mon CV
       {"titre":"FORMATION","type":"formation","elements":[{"ecole":"UNIVERSITÉ PARIS 1 PANTHÉON-SORBONNE","dates":"2024 - 2026","diplome":"Master …","detail":"Cours : …"}]}
       {"titre":"COMPETENCES ET CENTRES D’INTERETS","type":"groupes","elements":[{"groupe":"Langues","texte":"Anglais (B2 TOEIC), Turc (B2)"}]}   (texte = la ligne telle qu'écrite, mêmes séparateurs)
       {"titre":"…","type":"ligne","elements":["", {"texte":"","url":""}]} / {"titre":"…","type":"liste","elements":[""]}   (si le CV a ce genre de rubrique) ],
-    "mots_cles":["mots-clés de l'annonce repris dans le CV"],"manques":["attendus de l'annonce absents du CV, à ne pas inventer"],"changements":["3 à 5 changements principaux, une ligne chacun"],"score_avant":0,"score_apres":0}
+    "mots_cles":["mots-clés de l'annonce repris dans le CV"],"manques":["attendus de l'annonce absents du CV, à ne pas inventer"],"changements":["3 à 5 changements principaux, une ligne chacun"],"lettre":"lettre de motivation","score_avant":0,"score_apres":0}
+   « lettre » : lettre de motivation pour cette offre, 150 à 220 mots, langue de l'annonce, sans en-tête ni adresse : « Madame, Monsieur, » (ou « Dear Hiring Team, »), 3 courts paragraphes (pourquoi ce poste et cette entreprise, d'après l'annonce ; 2 réalisations précises du cv_text qui répondent à ses attentes ; disponibilité et envie d'échanger), formule de politesse sobre, signée du nom du CV. Ton direct, pas de phrases creuses, rien d'inventé.
    Avant d'écrire, vérifie : chaque puce et chaque ligne du cv_text a son équivalent, aucune expérience ajoutée, tous les liens présents.
 5. Écris le résultat en 3 appels execute_sql, chacun un SELECT de fonction, JSON entre $cv$ … $cv$ (pas besoin d'échapper les apostrophes) :
    a) select public.cvmatch_cv_partie('<id>', $cv${"nom":…,"titre":…,"contact":[…],"accroche":…,"score_avant":…,"score_apres":…}$cv$::jsonb);
    b) select public.cvmatch_cv_partie('<id>', $cv${"sections":[…toutes les rubriques…]}$cv$::jsonb);
-   c) select public.cvmatch_cv_partie('<id>', $cv${"mots_cles":[…],"manques":[…],"changements":[…]}$cv$::jsonb, true);
+   c) select public.cvmatch_cv_partie('<id>', $cv${"mots_cles":[…],"manques":[…],"changements":[…],"lettre":"…"}$cv$::jsonb, true);
    Le dernier appel (true) passe la demande à « pret » et met à jour la note de l'offre dans le radar. En cas d'échec : select public.cvmatch_marquer(array['<id>']::uuid[], 'erreur', '<raison courte>');
 
 RÉSUMÉ FINAL (en français, très court) : une ligne par analyse : poste — entreprise — note ; « Profil mis à jour : <résumé> » si la partie 1 a tourné ; puis une ligne par CV adapté : poste — entreprise — note avant → après. Si rien du tout : « rien à traiter ».

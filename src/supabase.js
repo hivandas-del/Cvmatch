@@ -76,7 +76,7 @@ export async function chargerProfil() {
   return data;
 }
 // ---------- Mon profil : CV + « ce que je cherche » → brief du radar (calé par Claude) ----------
-const COLS_PROFIL = "cv_text, souhaits_text, cv_fichier, souhaits_fichier, profil_statut, profil_synthese, profil_erreur, profil_session_url, brief, updated_at";
+const COLS_PROFIL = "cv_text, souhaits_text, cv_fichier, souhaits_fichier, profil_statut, profil_synthese, profil_erreur, profil_session_url, brief, reponses_text, updated_at";
 export async function chargerProfilComplet() {
   const { data, error } = await supabase.from("search_profiles").select(COLS_PROFIL).maybeSingle();
   if (error) throw error;
@@ -93,6 +93,12 @@ export async function enregistrerProfil(p) {
     .select(COLS_PROFIL).single();
   if (error) throw error;
   return data;
+}
+// Réponses types aux formulaires de candidature (lues par /postuler) : pas de nouveau calcul du radar.
+export async function enregistrerReponses(reponses_text) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const { error } = await supabase.from("search_profiles").update({ reponses_text }).eq("user_id", session?.user?.id);
+  if (error) throw error;
 }
 export async function declencherProfil() {
   const { data: { session } } = await supabase.auth.getSession();

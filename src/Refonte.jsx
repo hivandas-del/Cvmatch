@@ -254,10 +254,17 @@ export function ajusterUnePage() {
 }
 
 // ---------- page Refonte CV ----------
-export default function Refonte({ adaptations, courante, raisons, onChoisir, onRelancer, onSupprimer, onAller, chargement }) {
-  const [copie, setCopie] = useState(false);
+export default function Refonte({ adaptations, courante, raisons, onChoisir, onRelancer, onSupprimer, onAller, chargement, impression }) {
+  const [copie, setCopie] = useState("");
   const a = adaptations.find((x) => x.id === courante) || adaptations[0];
   const cv = a?.statut === "pret" ? a.resultat : null;
+
+  // Mode « ?imprimer=<id> » (scripts/cv-pdf.mjs) : seule la feuille A4 s'affiche, prête à imprimer en PDF.
+  useEffect(() => {
+    if (!impression || a?.id !== impression || !cv) return;
+    document.body.classList.add("impression-cv");
+    document.fonts.ready.then(() => { ajusterUnePage(); document.body.dataset.cvPret = "1"; });
+  }, [impression, a?.id, cv]);
 
   const imprimer = () => {
     const titreAvant = document.title;
@@ -275,7 +282,7 @@ export default function Refonte({ adaptations, courante, raisons, onChoisir, onR
     window.print();
     setTimeout(fin, 1500);
   };
-  const copier = () => { navigator.clipboard.writeText(cvEnTexte(cv)); setCopie(true); setTimeout(() => setCopie(false), 1500); };
+  const copier = (txt, quoi) => { navigator.clipboard.writeText(txt); setCopie(quoi); setTimeout(() => setCopie(""), 1500); };
 
   return (
     <div className="flex flex-col gap-5">
@@ -345,11 +352,21 @@ export default function Refonte({ adaptations, courante, raisons, onChoisir, onR
                 )}
                 <div className="flex gap-2 sm:ml-auto">
                   <button onClick={imprimer} className="btn-noir btn-sm flex-1 sm:flex-none">Télécharger en PDF</button>
-                  <button onClick={copier} className="btn-gris btn-sm flex-1 sm:flex-none">{copie ? "Copié ✓" : "Copier le texte"}</button>
+                  <button onClick={() => copier(cvEnTexte(cv), "cv")} className="btn-gris btn-sm flex-1 sm:flex-none">{copie === "cv" ? "Copié ✓" : "Copier le texte"}</button>
                 </div>
               </div>
 
               <FeuilleCV cv={cv} />
+
+              {cv.lettre && (
+                <div className="carte p-5 flex flex-col gap-3 no-print">
+                  <div className="flex items-center gap-3">
+                    <p className="m-0 text-sm font-semibold flex-1">Lettre de motivation</p>
+                    <button onClick={() => copier(cv.lettre, "lettre")} className="btn-gris btn-sm">{copie === "lettre" ? "Copiée ✓" : "Copier"}</button>
+                  </div>
+                  <p className="m-0 text-[14px] leading-relaxed whitespace-pre-line">{cv.lettre}</p>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 no-print">
                 {cv.changements?.length > 0 && (
