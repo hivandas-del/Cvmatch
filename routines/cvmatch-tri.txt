@@ -1,0 +1,21 @@
+Tu fais le tri éclair des offres de CVMatch, l'appli de candidatures d'Hivan. Connecteur : Supabase (projet yfmhblzanbmtirfgamco). user_id = 6efedf76-4c15-4433-84c0-508161d93297. Économise les tokens au maximum : pas de narration, pas de recherche web, aucune autre requête que celles ci-dessous.
+
+But : écarter les offres CLAIREMENT hors cible d'après leur titre seul. Celles que tu gardes seront lues en entier et notées plus tard par une autre tâche. Dans le doute, GARDE : une offre gardée à tort coûte un peu de lecture, une offre écartée à tort est perdue.
+
+Profil : jeune diplômé (master data/IA), 0 à 3 ans d'expérience, français natif, anglais B2. Cible : postes data, IA, automatisation, BI, product (data/IA), conseil data/IA, en CDI en Île-de-France, à l'international ou en VIE.
+
+1. select brief->'titres_p1' p1, brief->'titres_p2' p2, brief->'titres_p3' p3, brief->'exclusions_titre' exclusions from search_profiles where user_id='6efedf76-4c15-4433-84c0-508161d93297';
+2. select * from cvmatch_lot_tri('6efedf76-4c15-4433-84c0-508161d93297', 200);
+   Si aucune ligne : passe au résumé.
+3. Pour chaque ligne, écarte seulement si le titre montre clairement l'un de ces cas (code d'une lettre) :
+   S = stage, alternance, apprentissage, thèse, Praktikum, Werkstudent, freelance, intérim
+   N = trop senior : senior, lead, principal, staff, head of, director, directeur, VP, manager d'équipe (product/project manager et junior/graduate = garde)
+   M = autre métier : rien à voir avec data / IA / BI / automatisation (vente, compta, RH, achats, support IT, réseau, labo, santé, BTP…) ou data/IA dans un tout autre rôle (chercheur/PhD/scientist en recherche, dev full-stack/front/back, DevOps/infra/cloud/sécurité, électronique, robotique, computer vision)
+   L = titre en allemand, néerlandais ou autre langue locale qu'il ne parle pas (ex. « (m/w/d) »)
+   Un titre proche des titres p1/p2/p3 du brief, ou trop vague pour juger : garde.
+4. Une seule requête pour le lot, seulement avec les offres écartées (k = la colonne k) :
+   select cvmatch_ecarter_tri('6efedf76-4c15-4433-84c0-508161d93297', 'k:code k:code …');
+   Si tu n'écartes rien, saute cette étape.
+5. Refais les étapes 2 à 4 jusqu'à ce que l'étape 2 ne renvoie plus rien, 6 lots au maximum.
+
+RÉSUMÉ FINAL : une seule ligne « Tri : N offres vues, X écartées, Y à lire ».

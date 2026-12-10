@@ -477,7 +477,8 @@ async function collectJobijoba(push: (o: Offer) => void, requetes: string[]) {
       const id = b.slice(0, b.indexOf('"'));
       if (!id || vus.has(id)) continue;
       vus.add(id);
-      const title = contenu(b, 'class="offer-header-title"', "</h3>") ?? "";
+      // Titre dans un <h3> ou un <p> selon l'offre : on s'arrête à la première balise fermante.
+      const title = contenu(b, 'class="offer-header-title"', "</") ?? "";
       if (!isRelevantTitle(title)) continue;
       const f: Record<string, string> = {};
       for (const s of b.split('<span class="feature">').slice(1)) {
@@ -808,9 +809,9 @@ async function collect(db: SupabaseClient, scope: Scope = "all", part = 0, parts
     tasks.push(["Adzuna", (p) => collectAdzuna(p, countries), null]);
     if (pb.actif !== false) tasks.push(["Business France VIE", (p) => collectBusinessFrance(p), null]);
     // Palier gratuit JSearch = 200 requêtes / mois → une seule collecte par jour (celle du matin),
-    // jamais relancée par le bouton « Actualiser ».
+    // jamais relancée par le bouton « Actualiser », même après un échec (sinon 10h et 16h la relancent et brûlent le quota).
     const today = new Date().toISOString().slice(0, 10);
-    const { data: jsDone } = await db.from("collect_runs").select("id").eq("source", "JSearch").is("error", null).gte("started_at", today).limit(1);
+    const { data: jsDone } = await db.from("collect_runs").select("id").eq("source", "JSearch").gte("started_at", today).limit(1);
     if (!jsDone?.length) tasks.push(["JSearch", (p) => collectJSearch(p, villes, perDay, reqIntl), null]);
   }
   if (scope === "web" || scope === "all") {

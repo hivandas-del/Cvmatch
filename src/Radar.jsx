@@ -41,6 +41,8 @@ const NOM_COURT = { "Business France VIE": "Business France", "Welcome to the Ju
 // Le pré-score (mots-clés) n'est JAMAIS une note : il sert seulement à choisir quelles offres l'IA lit en premier.
 const scoreOf = (r) => r.score_cv_adapte ?? (r.scored_by === "ia" ? r.score : null);
 const cleScore = (r) => scoreOf(r) ?? -1;
+// Dernières données chargées : l'onglet se démonte à chaque changement d'onglet, on évite d'attendre 14 requêtes au retour.
+let memo = null;
 function ilYa(d) {
   if (!d) return "";
   const h = Math.max(0, (Date.now() - new Date(d)) / 3600000);
@@ -158,7 +160,7 @@ function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onPourM
     <article className="carte p-5 flex flex-col gap-4 min-w-0">
       <button type="button" onClick={onToggle} aria-expanded={ouvert} className="flex gap-3.5 text-left">
         <span className="w-14 h-14 shrink-0 rounded-2xl flex flex-col items-center justify-center leading-none" style={{ background: t.bg, color: t.fg }}
-          title={r.score_cv_adapte != null ? `Note IA avec ton CV adapté (CV de base : ${pre ? "—" : r.score ?? "—"})` : s == null ? "Pas encore notée par l'IA : elle en lit 60 par matin, les plus prometteuses d'abord" : "Note IA de ton CV de base"}>
+          title={r.score_cv_adapte != null ? `Note IA avec ton CV adapté (CV de base : ${pre ? "—" : r.score ?? "—"})` : s == null ? r.scored_by === "tri" ? "Passée au tri sur le titre : l'IA la lira en entier un prochain matin" : "Pas encore triée : chaque matin, l'IA trie les titres puis lit en entier celles qui passent" : "Note IA de ton CV de base"}>
           <span className="text-[22px] font-bold tabular-nums">{s ?? "—"}</span>
           {r.score_cv_adapte != null
             ? <span className="text-[9.5px] font-semibold uppercase tracking-wider mt-0.5 opacity-80">{!pre && r.score != null && r.score_cv_adapte > r.score ? `+${r.score_cv_adapte - r.score} CV` : "CV adapté"}</span>
@@ -355,8 +357,13 @@ export default function Radar({ onAdapter, onSuivi, onPourMoi }) {
   async function recharger() {
     const [o, x, j, s] = await Promise.all([chargerOffres(), compterExclues(), chargerJournal(), chargerSites()]);
     setRows(o); setExclues(x); setJournal(j); setSites(s);
+    memo = { o, x, j, s };
   }
-  useEffect(() => { recharger().catch((e) => setMsg(e.message)).finally(() => setCharge(false)); }, []);
+  useEffect(() => {
+    // Retour sur l'onglet : on remontre tout de suite la dernière liste, puis on la rafraîchit en arrière-plan.
+    if (memo) { setRows(memo.o); setExclues(memo.x); setJournal(memo.j); setSites(memo.s); setCharge(false); }
+    recharger().catch((e) => setMsg(e.message)).finally(() => setCharge(false));
+  }, []);
   useEffect(() => { try { localStorage.setItem(CLE_FILTRES, JSON.stringify(f)); } catch { /* stockage indisponible */ } setNb(30); }, [f]);
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(""), 6000); return () => clearTimeout(t); }, [msg]);
 
@@ -460,8 +467,10 @@ export default function Radar({ onAdapter, onSuivi, onPourMoi }) {
       <div className="flex flex-col lg:flex-row lg:items-end gap-5 pt-2">
         <div className="flex-1 min-w-0">
           <h1 className="m-0 text-[32px] sm:text-[48px] font-semibold tracking-[-0.04em] leading-[1.02]">
-            {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
-            <span className="text-stone-500">{actives.length} à regarder.</span>
+            {charge ? "Chargement des offres…" : <>
+              {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
+              <span className="text-stone-500">{actives.length} à regarder.</span>
+            </>}
           </h1>
           <p className="mt-4 mb-0 text-sm text-stone-600">
             {derniere ? `Dernière collecte ${ilYa(derniere)} · ${pl(sourcesActives, "source")} active${sourcesActives > 1 ? "s" : ""}` : "Aucune collecte pour l'instant"} · {pl(exclues, "offre")} écartée{exclues > 1 ? "s" : ""} automatiquement
