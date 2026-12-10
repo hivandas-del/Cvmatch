@@ -59,18 +59,21 @@ ${c.reponses || "(aucune)"}
    de l'employeur ou de son ATS. Le domaine final doit être celui de l'entreprise, d'un ATS connu (greenhouse, lever,
    ashbyhq, smartrecruiters, myworkdayjobs, teamtailor, workable, recruitee, successfactors, taleo, icims…) ou d'un job
    board connu (dont mon-vie-via.businessfrance.fr) ; sinon BLOQUÉE.
-3. BLOQUÉE (arrête-toi, laisse l'onglet ouvert) si : il faut se connecter et Hivan ne l'est pas, créer un compte, taper
+3. FERMÉE (vérifie-le EN PREMIER, avant de conclure à un problème de connexion) si l'annonce n'est plus en ligne :
+   page introuvable / 404 / « page non trouvée », « offre expirée », « n'est plus disponible », « poste pourvu »,
+   ou redirection vers une liste d'offres sans celle-ci. Arrête-toi, rien à remplir.
+4. BLOQUÉE (arrête-toi, laisse l'onglet ouvert) si : il faut se connecter et Hivan ne l'est pas, créer un compte, taper
    un mot de passe, un CAPTCHA, LinkedIn ou Indeed, un domaine inattendu, ou une question OBLIGATOIRE dont la réponse
    n'est ni dans ses réponses types ni dans son CV (salaire, date, visa…) : n'invente jamais. Ne valide pas une connexion
    pré-remplie par Chrome.
-4. Remplis : identité et coordonnées ci-dessus ; CV = file_upload du PDF sur le champ fichier trouvé par find (ne clique
+5. Remplis : identité et coordonnées ci-dessus ; CV = file_upload du PDF sur le champ fichier trouvé par find (ne clique
    pas le bouton de fichier) ; questions libres = 2 à 4 phrases tirées du CV, langue de l'annonce, rien d'inventé.
    Lettre de motivation : seulement si le formulaire en demande une (champ texte) : 150 à 220 mots, langue de l'annonce,
    « Madame, Monsieur, », 3 courts paragraphes (pourquoi ce poste d'après l'annonce ; 2 réalisations précises du CV ;
    disponibilité), signée ${c.nom}. Si seul un FICHIER de lettre est exigé : BLOQUÉE.
    Coche les cases obligatoires pour postuler (politique de confidentialité, traitement des données). Ne coche jamais
    newsletter, alertes ou offres marketing.
-5. Envoie (bouton Envoyer / Submit / Postuler), puis vérifie la page ou le message de confirmation.
+6. Envoie (bouton Envoyer / Submit / Postuler), puis vérifie la page ou le message de confirmation.
 
 CV D'HIVAN (texte) :
 ${c.cv_text || ""}
@@ -79,7 +82,7 @@ ANNONCE :
 ${c.annonce || ""}
 
 Ta DERNIÈRE ligne de réponse, seule, exactement sous cette forme :
-RESULTAT {"issue":"envoyee" ou "bloquee","site":"domaine du formulaire","raison":"courte, en français : ce qu'Hivan doit faire si bloquée"}`;
+RESULTAT {"issue":"envoyee", "fermee" ou "bloquee","site":"domaine du formulaire","raison":"courte, en français : ce qu'Hivan doit faire si bloquée"}`;
 }
 
 async function postuler(c) {
@@ -115,6 +118,10 @@ async function postuler(c) {
     e.fin = "envoyee"; garder();
     await rpc("cvmatch_relais_envoyee", { p_candidature: c.candidature_id });
     await notif(c.ntfy, `Candidature envoyée : ${c.entreprise}`, `${c.poste}\nVia ${res.site || "le site de l'offre"}. Passée à « Envoyée » dans le Suivi.`, c.url);
+  } else if (res.issue === "fermee") {
+    e.fin = "fermee"; garder();
+    await rpc("cvmatch_relais_fermee", { p_candidature: c.candidature_id });
+    await notif(c.ntfy, `Offre plus en ligne : ${c.entreprise}`, `${c.poste}\nRetirée de tes offres et du Suivi.`, c.url);
   } else {
     const dernier = e.essais >= ESSAIS_MAX;
     if (dernier) { e.fin = "abandon"; garder(); }
