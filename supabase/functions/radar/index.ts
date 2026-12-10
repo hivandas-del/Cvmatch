@@ -236,19 +236,21 @@ async function collectJSearch(push: (o: Offer) => void, villes: string[], perDay
 // dans la page (config Nuxt). On la relit à chaque collecte, avec la dernière connue en secours.
 const BF_CLE_SECOURS = "l+KwpoLPiXlsjxNT/NQ2iOFz8+iuygxAODs9FeAEWYM=";
 const BF_REQUETES = ["data", "IA", "intelligence artificielle", "AI", "analyst", "analytics", "machine learning", "business intelligence", "automatisation", "digital"];
-async function cleBusinessFrance() {
+// L'API a déménagé fin nov. 2026 (civiweb-api-prd.azurewebsites.net → 403) : on relit aussi son adresse (OFFRE_API_ENDPOINT).
+const BF_API_SECOURS = "https://api-mon-vie-via.businessfrance.fr/api/Offers";
+async function configBusinessFrance() {
   try {
     const r = await fetch("https://mon-vie-via.businessfrance.fr/offres/recherche", { headers: { accept: "text/html" } });
-    const m = (await r.text()).match(/API_KEY:"([^"]+)"/);
-    if (m) return m[1].replace(/\\u002F/g, "/");
-  } catch { /* clé de secours */ }
-  return BF_CLE_SECOURS;
+    const page = await r.text();
+    const val = (k: string) => page.match(new RegExp(`${k}:"([^"]+)"`))?.[1].replace(/\\u002F/g, "/");
+    return { cle: val("API_KEY") ?? BF_CLE_SECOURS, api: val("OFFRE_API_ENDPOINT") ?? BF_API_SECOURS };
+  } catch { return { cle: BF_CLE_SECOURS, api: BF_API_SECOURS }; }
 }
 async function collectBusinessFrance(push: (o: Offer) => void, requetes: string[] = []) {
-  const cle = await cleBusinessFrance();
+  const { cle, api } = await configBusinessFrance();
   const vus = new Set<number>();
   for (const q of requetes.length ? requetes : BF_REQUETES) {
-    const d = await getJSON("https://civiweb-api-prd.azurewebsites.net/api/Offers/search", {
+    const d = await getJSON(`${api}/search`, {
       method: "POST", headers: { "content-type": "application/json", "X-API-KEY": cle },
       body: JSON.stringify({
         limit: 100, skip: 0, query: q, activitySectorId: [], missionsTypesIds: [], missionsDurations: [], geographicZones: [],
@@ -396,14 +398,16 @@ async function collectWTTJ(push: (o: Offer) => void, requetes: string[], paysB: 
 // LinkedIn : pages publiques « jobs-guest » (sans connexion), Île-de-France, niveaux « Premier emploi » et « Associé ».
 // La fiche détaillée (description, type de contrat) n'est chargée que pour les intitulés pertinents.
 async function collectLinkedIn(push: (o: Offer) => void, requetes: string[]) {
+  // LinkedIn répond 429 dès qu'on insiste (bloqué du 02/12 au 10/12 avec ~58 requêtes toutes les 4 h) :
+  // 4 requêtes, 1 page, 15 fiches, une fois par jour (voir collect), et arrêt net au premier 429.
   const cartes = new Map<string, Offer>();
   let echecs = 0;
-  for (const q of requetes) {
-    for (const start of [0, 10]) {
+  for (const q of requetes.slice(0, 4)) {
+    for (const start of [0]) {
       const p = new URLSearchParams({ keywords: q, geoId: "104246759", f_TPR: "r604800", f_E: "2,3", start: String(start) });
       let html = "";
       try { html = await getHTML(`https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?${p}`); }
-      catch (e) { if (++echecs > 3) throw e; }
+      catch (e) { if (String(e).startsWith("Error: 429") || ++echecs > 2) throw e; }
       const bs = html.split('data-entity-urn="urn:li:jobPosting:').slice(1);
       for (const b of bs) {
         const id = b.slice(0, b.indexOf('"'));
@@ -419,10 +423,10 @@ async function collectLinkedIn(push: (o: Offer) => void, requetes: string[]) {
       if (bs.length < 10) break;
     }
   }
-  const aDetailler = [...cartes.values()].filter((o) => !QUICK_EXCLUDE.test(norm(o.title))).slice(0, 40);
-  await pool(aDetailler, 2, async (o) => {
+  const fiches = [...cartes.values()].filter((o) => !QUICK_EXCLUDE.test(norm(o.title))).slice(0, 15);
+  await pool(fiches, 1, async (o) => {
     const h = await getHTML(`https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${o.source_id}`).catch(() => null);
-    await pause(500);
+    await pause(1500);
     if (!h) return;
     o.description = contenu(h, "show-more-less-html__markup", "</div>");
     const criteres = h.split("description__job-criteria-text").slice(1).map((c) => strip(c.slice(c.indexOf(">") + 1, c.indexOf("</"))));
@@ -815,7 +819,10 @@ async function collect(db: SupabaseClient, scope: Scope = "all", part = 0, parts
     const zonesB: string[] = (pb.pays_cibles ?? ["BE", "LU", "CH", "NL", "DE", "IE", "GB", "SE", "DK", "NO", "FI", "CA", "US", "AE", "SG", "HK", "TR"])
       .map((c: string) => String(c).toUpperCase()).filter((c: string) => c !== "FR");
     tasks.push(["Welcome to the Jungle", (p) => collectWTTJ(p, q, pb.actif === false ? [] : zonesB), null]);
-    tasks.push(["LinkedIn", (p) => collectLinkedIn(p, q), null]);
+    // LinkedIn : une seule collecte réussie par jour, sinon il bloque (429).
+    const jour = new Date().toISOString().slice(0, 10);
+    const { data: liDone } = await db.from("collect_runs").select("id").eq("source", "LinkedIn").is("error", null).gt("fetched", 0).gte("started_at", jour).limit(1);
+    if (!liDone?.length) tasks.push(["LinkedIn", (p) => collectLinkedIn(p, q), null]);
     tasks.push(["HelloWork", (p) => collectHelloWork(p, q), null]);
     tasks.push(["Jobijoba", (p) => collectJobijoba(p, q), null]);
     if (pb.actif !== false) {
