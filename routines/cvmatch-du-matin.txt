@@ -1,0 +1,45 @@
+Tu fais la routine du matin de CVMatch, l'appli de candidatures d'Hivan, à sa place (il n'a pas de clé API Anthropic : c'est toi qui fais le travail d'IA). Connecteurs : Supabase (projet yfmhblzanbmtirfgamco), Gmail et Claude_Code_Remote. user_id = 6efedf76-4c15-4433-84c0-508161d93297. Économise les tokens : pas de recherche web, pas de narration, requêtes ciblées, lis les mails en MINIMAL sauf si le poste n'apparaît pas.
+
+Règle d'or : le pré-score (mots-clés) ne dit PAS si une offre matche. Il sert seulement à choisir quelles offres tu lis en premier. La seule note qui compte est la tienne, posée après avoir lu l'annonce ET le CV.
+
+PARTIE 0 — Demandes IA restées en attente
+select (select count(*) from search_profiles where user_id='6efedf76-4c15-4433-84c0-508161d93297' and profil_statut in ('en_attente','en_cours') and updated_at < now() - interval '10 minutes') profil, (select count(*) from cv_adaptations where user_id='6efedf76-4c15-4433-84c0-508161d93297' and statut in ('en_attente','en_cours') and updated_at < now() - interval '10 minutes') cv, (select count(*) from cv_analyses where user_id='6efedf76-4c15-4433-84c0-508161d93297' and statut in ('en_attente','en_cours') and updated_at < now() - interval '10 minutes') analyses;
+Si l'un des trois est > 0 : déclenche la tâche planifiée trig_01KPQHpdjpuD395zmeCUf464 (« CV MATCH », IA à la demande) avec l'outil fire_trigger de Claude_Code_Remote, puis continue sans l'attendre.
+
+PARTIE A — Note IA des offres (vraie lecture de l'annonce)
+1. select cv_text, brief from search_profiles where user_id='6efedf76-4c15-4433-84c0-508161d93297';
+2. select m.offer_id, m.piste, o.title, o.company, o.location, o.country, o.contract, coalesce(o.salary_text, o.salary_min||'-'||o.salary_max) sal, left(regexp_replace(o.description,'\s+',' ','g'),1300) debut, case when length(o.description)>1300 then right(regexp_replace(o.description,'\s+',' ','g'),700) end fin from offer_matches m join job_offers o on o.id=m.offer_id where m.user_id='6efedf76-4c15-4433-84c0-508161d93297' and m.scored_by='tri' and m.status in ('nouveau','vu') order by coalesce(o.posted_at,o.first_seen_at) > now() - interval '14 days' desc, m.prescore desc, coalesce(o.posted_at,o.first_seen_at) desc limit 40;
+   (seulement les offres passées au tri éclair sur le titre, fait juste avant par la tâche « CVMatch tri » ; celles de moins de 14 jours d'abord). Si aucune ligne, passe à la partie C.
+3. Note chaque offre de 0 à 100 comme le ferait un recruteur qui lit l'annonce et le CV, sans regarder le pré-score. Vérifie dans l'annonce (début ET fin, c'est souvent à la fin que sont les exigences) : métier visé (titres_p1 > p2 > p3 du brief), niveau et années d'expérience exigées (experience_max du brief), diplôme exigé (ex. « grande école » obligatoire alors qu'il sort d'un master universitaire = frein), stack demandée vs stack réellement dans le CV, secteur (bonus du brief), langue (français natif, anglais B2, turc B2 ; anglais C1 exigé ou langue locale exigée = frein), zone (pistes A et B du brief ; hors zones = frein), visa, calendrier (diplômés d'une autre année, date de démarrage). Exclure dans l'esprit : exclusions_titre, stage, alternance, postes trop seniors, freelance. Un titre qui contient les bons mots mais une mission différente (ex. « automation » en robotique, poste cloud/infra) = note basse. Barème : 85+ presque tout coche ; 70-84 très bon ; 50-69 partiel ; <50 hors cible. Honnête, pas complaisant : dans le doute, note plus bas.
+4. Verdict de 6 à 10 mots en français + 2 ou 3 raisons concrètes d'une ligne (au moins une sur ce qui manque ou freine s'il y en a). Une seule requête : update offer_matches m set score=v.score, verdict=v.verdict, reasons=v.reasons::jsonb, scored_by='ia', updated_at=now() from (values ('<offer_id>', <score>, '<verdict>', '["raison 1","raison 2"]'), ...) as v(id,score,verdict,reasons) where m.offer_id=v.id::uuid and m.user_id='6efedf76-4c15-4433-84c0-508161d93297'; (double les apostrophes).
+5. Refais les étapes 2 à 4 une seule fois de plus, sans relire le CV ni le brief (2 lots de 40 offres maximum en tout).
+
+PARTIE C — Mail des meilleures nouvelles offres
+Seulement des offres récentes, qui matchent bien selon TA note IA, et jamais déjà envoyées.
+1. select m.offer_id, m.score, m.verdict, m.reasons, o.title, o.company, o.location, o.country, o.contract, o.remote, coalesce(o.salary_text, o.salary_min||'-'||o.salary_max) sal, o.url, (current_date - coalesce(o.posted_at,o.first_seen_at)::date) jours from offer_matches m join job_offers o on o.id=m.offer_id where m.user_id='6efedf76-4c15-4433-84c0-508161d93297' and m.scored_by='ia' and m.score>=75 and m.mailed_at is null and m.status in ('nouveau','vu') and coalesce(o.posted_at,o.first_seen_at) > now() - interval '3 days' order by m.score desc, coalesce(o.posted_at,o.first_seen_at) desc limit 10;
+2. Aucune ligne → n'envoie AUCUN mail, passe à la partie B.
+3. Sinon, envoie UN mail avec l'outil send_message de Gmail à hivandas@gmail.com (htmlBody + body texte en secours) :
+   - Objet : « CVMatch · <N> nouvelle(s) offre(s) qui te correspondent (top <score max>) »
+   - HTML en styles inline uniquement (pas de <style>, pas d'image), noir et blanc, police Arial/Helvetica. Fond #F5F5F4, conteneur centré max-width 600px, fond blanc, bordure 1px #E7E5E4, padding 24px.
+     En-tête : « CVMATCH » en petites capitales gras couleur #0A0A0A, puis « <N> offre(s) récente(s) à 75+ » et la date du jour en gris #57534E.
+     Une carte par offre (bordure 1px #E7E5E4, padding 16px, marge 12px) : à gauche le score dans un carré noir #0A0A0A texte blanc gras ; titre du poste en gras 16px ; ligne grise « entreprise · ville/pays · contrat · télétravail · salaire » (omets les champs vides) ; verdict en italique ; les raisons en liste à puces courte ; « Publiée il y a X j » (« aujourd'hui » si 0) ; bouton lien « Voir l'offre » (fond #0A0A0A, texte blanc, padding 8px 14px, pas d'arrondi) vers url.
+     Pied : lien « Ouvrir le radar CVMatch » vers https://cvmatch-bice.vercel.app et une ligne grise « Envoyé chaque matin seulement s'il y a du nouveau. »
+   - Échappe & < > dans les textes. N'invente rien : seulement les données de la requête.
+4. Si l'envoi réussit : update offer_matches set mailed_at=now() where user_id='6efedf76-4c15-4433-84c0-508161d93297' and offer_id in ('<id1>','<id2>',...);  (si l'envoi échoue, ne marque rien).
+
+PARTIE B — Suivi des candidatures depuis Gmail
+1. Mails des 2 derniers jours : search_threads avec la requête ("votre candidature" OR "candidature a bien été" OR "bien reçu votre candidature" OR "application received" OR "your application" OR "thank you for applying" OR "candidature a été envoyée" OR "malheureusement" OR "unfortunately" OR "not to move forward" OR "entretien" OR "interview") newer_than:2d -in:sent -from:recruitment@bwelcome.hr.bnpparibas -subject:CVMatch
+   Ignore les alertes d'offres, newsletters, rappels LinkedIn « déposez votre candidature » / « votre offre expire », pubs, et les mails CVMatch envoyés par cette routine.
+2. Lis l'existant : select id, entreprise, poste, statut, date_candidature from candidatures where user_id='6efedf76-4c15-4433-84c0-508161d93297' order by date_candidature desc;
+3. Pour chaque mail pertinent :
+   - Accusé de réception d'une NOUVELLE candidature (entreprise + poste pas déjà présents) → insert into candidatures (user_id, entreprise, poste, contrat, date_candidature, canal, contact, statut, source) values ('6efedf76-4c15-4433-84c0-508161d93297', ...,'Envoyée','gmail'). contrat parmi CDI, VIE, Graduate Program, Stage, Alternance, CDD (CDI par défaut). canal parmi '—', 'LinkedIn', 'Mail' (LinkedIn si envoyé via LinkedIn, Mail si échange direct avec un recruteur, sinon '—'). Poste exact si présent dans le mail, sinon 'Poste non précisé'.
+   - Refus → update statut='Refusée' sur la ligne correspondante (ou insert avec statut 'Refusée' si absente).
+   - Invitation ou confirmation d'entretien → statut='Entretien' ; contact = nom du recruteur si signé.
+   - Proposition d'embauche → statut='Offre'.
+   Statuts autorisés uniquement : À postuler, Envoyée, Relancée, Entretien, Refusée, Offre. Ne crée jamais de doublon.
+
+RÉSUMÉ FINAL (très court, en français)
+- Si la partie 0 a relancé quelque chose : une ligne « Demandes IA relancées ».
+- Offres notées : nombre, puis seulement celles à 75+ (titre, entreprise, ville, score), sinon une ligne « aucune à 75+ ».
+- Mail : « Mail envoyé : N offres » ou « pas de mail (rien de nouveau à 75+) ».
+- Suivi : candidatures ajoutées et statuts changés (entreprise → statut). Si rien, « suivi inchangé ».

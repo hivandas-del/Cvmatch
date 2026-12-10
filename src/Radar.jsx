@@ -156,7 +156,7 @@ function OffreCard({ r, ouvert, onToggle, onAdapter, onSuivi, onPostule, onIgnor
     <article className="carte p-5 flex flex-col gap-4 min-w-0">
       <button type="button" onClick={onToggle} aria-expanded={ouvert} className="flex gap-3.5 text-left">
         <span className="w-14 h-14 shrink-0 rounded-2xl flex flex-col items-center justify-center leading-none" style={{ background: t.bg, color: t.fg }}
-          title={r.score_cv_adapte != null ? `Note IA avec ton CV adapté (CV de base : ${pre ? "—" : r.score ?? "—"})` : s == null ? "Pas encore notée par l'IA : elle en lit 60 par matin, les plus prometteuses d'abord" : "Note IA de ton CV de base"}>
+          title={r.score_cv_adapte != null ? `Note IA avec ton CV adapté (CV de base : ${pre ? "—" : r.score ?? "—"})` : s == null ? r.scored_by === "tri" ? "Passée au tri sur le titre : l'IA la lira en entier un prochain matin" : "Pas encore triée : chaque matin, l'IA trie les titres puis lit en entier celles qui passent" : "Note IA de ton CV de base"}>
           <span className="text-[22px] font-bold tabular-nums">{s ?? "—"}</span>
           {r.score_cv_adapte != null
             ? <span className="text-[9.5px] font-semibold uppercase tracking-wider mt-0.5 opacity-80">{!pre && r.score != null && r.score_cv_adapte > r.score ? `+${r.score_cv_adapte - r.score} CV` : "CV adapté"}</span>

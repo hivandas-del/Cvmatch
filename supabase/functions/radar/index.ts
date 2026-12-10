@@ -477,7 +477,8 @@ async function collectJobijoba(push: (o: Offer) => void, requetes: string[]) {
       const id = b.slice(0, b.indexOf('"'));
       if (!id || vus.has(id)) continue;
       vus.add(id);
-      const title = contenu(b, 'class="offer-header-title"', "</h3>") ?? "";
+      // Titre dans un <h3> ou un <p> selon l'offre : on s'arrête à la première balise fermante.
+      const title = contenu(b, 'class="offer-header-title"', "</") ?? "";
       if (!isRelevantTitle(title)) continue;
       const f: Record<string, string> = {};
       for (const s of b.split('<span class="feature">').slice(1)) {
