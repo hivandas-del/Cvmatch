@@ -201,15 +201,15 @@ function Contact({ l, liens }) {
 }
 const AvecLibelle = ({ l }) => { const m = l.match(/^([^:]{2,40}) : (.*)$/); return m ? <><b>{m[1]}</b> : {m[2]}</> : l; };
 
-function CvLisible({ texte }) {
+export function CvLisible({ texte }) {
   const [tout, setTout] = useState(false);
   const { blocs, liens } = lireCV(texte);
   return (
     <div className="relative">
       <article className={`cv-feuille rounded-2xl border border-stone-200 bg-white text-black px-4 py-5 sm:px-8 sm:py-7 flex flex-col gap-1 overflow-hidden break-words ${tout ? "" : "max-h-[420px]"}`}>
         {blocs.map((b, i) => {
-          if (b.t === "tete") return <p key={i} className={`m-0 text-center ${i === 0 ? "text-[1.9em] tracking-[0.12em] leading-tight" : i === 1 ? "text-[0.95em] tracking-[0.2em]" : "mb-1"}`}>{i === 2 ? <Contact l={b.l} liens={liens} /> : b.l}</p>;
-          if (b.t === "titre") return <h3 key={i} className="m-0 mt-2 pb-0.5 border-b border-black font-normal text-[1.05em] tracking-[0.12em]">{b.l}</h3>;
+          if (b.t === "tete") return <p key={i} className={`m-0 text-center ${i === 0 ? "text-[1.9em] leading-tight" : i === 1 ? "text-[0.95em]" : "mb-1"}`}>{i === 2 ? <Contact l={b.l} liens={liens} /> : b.l}</p>;
+          if (b.t === "titre") return <h3 key={i} className="m-0 mt-2 pb-0.5 border-b border-black font-normal text-[1.05em]">{b.l}</h3>;
           if (b.t === "gras") return <p key={i} className="m-0 mt-1 font-bold">{b.l}</p>;
           if (b.t === "puce") return <p key={i} className="m-0 pl-3 -indent-3">- {b.l}</p>;
           return <p key={i} className="m-0"><AvecLibelle l={b.l} /></p>;
@@ -228,7 +228,7 @@ const PRIORITES = [
   ["titres_p3", "Priorité 3", "Seulement avec une vraie part d'IA"],
 ];
 
-function Postes({ brief, onChange, onRetrier, rescore }) {
+export function Postes({ brief, onChange, onRetrier, rescore }) {
   const [nouveau, setNouveau] = useState("");
   const [ou, setOu] = useState("titres_p1");
   const [modifie, setModifie] = useState(false);
@@ -289,7 +289,7 @@ const CASES = [
   ["non", "Je ne sais pas", "bg-stone-100 text-stone-500 line-through"],
 ];
 
-function Competences({ cvText, competences, onChange }) {
+export function Competences({ cvText, competences, onChange }) {
   const [nouvelle, setNouvelle] = useState("");
   const duCV = competencesDuCV(cvText);
   const dansCV = (c) => duCV.some((x) => x.toLowerCase().includes(c.toLowerCase()));
