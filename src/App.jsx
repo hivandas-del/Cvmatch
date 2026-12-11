@@ -13,6 +13,7 @@ import Profil from "./Profil";
 import Direct from "./Direct";
 import { ChampMotDePasse, messageErreur } from "./Compte";
 import { tonScore, initiales } from "./ui";
+import { comprendre } from "./assistant";
 
 const STATUTS = ["À postuler", "Envoyée", "Relancée", "Entretien", "Refusée", "Offre"];
 const CONTRATS = ["CDI", "VIE", "Graduate Program", "Stage", "Alternance", "CDD"];
@@ -37,6 +38,8 @@ const IcoOffres = (p) => <Ico {...p}><circle cx="12" cy="12" r="9" /><circle cx=
 const IcoAnalyse = (p) => <Ico {...p} d="M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-6" />;
 const IcoCV = (p) => <Ico {...p}><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6M8 13h8M8 17h5" /></Ico>;
 const IcoMessage = (p) => <Ico {...p} d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />;
+const IcoParler = (p) => <Ico {...p}><path d="M21 12a8 8 0 0 1-11.8 7L4 20.5l1.5-4.6A8 8 0 1 1 21 12z" /><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" strokeWidth="3" /></Ico>;
+const IcoMicro = (p) => <Ico {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></Ico>;
 const IcoSuivi = (p) => <Ico {...p}><path d="M9 11l3 3 8-8" /><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9" /></Ico>;
 
 // ---------- logo (piste Radar) ----------
@@ -271,6 +274,58 @@ const Vide = ({ children }) => (
 // « ?imprimer=<id> » : la page ne montre que ce CV adapté, au format A4, pour scripts/cv-pdf.mjs (commande /postuler).
 const IMPRIMER = new URLSearchParams(window.location.search).get("imprimer");
 
+// ---------- assistant : « les offres avec Power BI en Suisse » → filtres de l'onglet Offres ----------
+const Reconnaissance = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
+const EXEMPLES = ["Offres avec Claude Code", "Power BI en Suisse", "75+ cette semaine", "Mes likées", "Tout effacer"];
+function Assistant({ messages, onEnvoyer, onFermer }) {
+  const [texte, setTexte] = useState("");
+  const [ecoute, setEcoute] = useState(false);
+  const bas = useRef(null);
+  useEffect(() => { bas.current?.scrollIntoView({ block: "end" }); }, [messages]);
+  useEffect(() => {
+    const k = (e) => e.key === "Escape" && onFermer();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onFermer]);
+  const envoyer = (t) => { if (t.trim()) onEnvoyer(t.trim()); setTexte(""); };
+  function ecouter() {
+    const rec = new Reconnaissance();
+    rec.lang = "fr-FR";
+    rec.onresult = (e) => envoyer(e.results[0][0].transcript);
+    rec.onend = () => setEcoute(false);
+    setEcoute(true);
+    rec.start();
+  }
+  return (
+    <div role="dialog" aria-label="Assistant" className="no-print fixed z-40 inset-x-3 bottom-[calc(88px+env(safe-area-inset-bottom))] md:inset-x-auto md:right-6 md:bottom-24 md:w-[400px] max-h-[62dvh] carte shadow-2xl shadow-black/20 flex flex-col overflow-hidden">
+      <div className="flex items-center gap-2 px-4 h-14 border-b border-stone-100 shrink-0">
+        <p className="m-0 font-semibold flex-1">Assistant</p>
+        <button type="button" onClick={onFermer} aria-label="Fermer l'assistant" className="w-9 h-9 rounded-lg text-stone-500 hover:text-ink hover:bg-stone-100">✕</button>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-2.5">
+        {messages.map((m, i) => (
+          <p key={i} className={`m-0 max-w-[85%] px-3.5 py-2.5 rounded-2xl text-[14px] leading-relaxed ${m.moi ? "self-end bg-ink text-white" : "self-start bg-stone-100 text-ink"}`}>{m.texte}</p>
+        ))}
+        {messages.length < 2 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {EXEMPLES.map((x) => <button key={x} type="button" onClick={() => envoyer(x)} className="h-9 px-3 rounded-full bg-white border border-stone-200 text-[13px] font-medium hover:border-ink">{x}</button>)}
+          </div>
+        )}
+        <div ref={bas} />
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); envoyer(texte); }} className="p-2.5 border-t border-stone-100 flex gap-2 shrink-0">
+        <input value={texte} onChange={(e) => setTexte(e.target.value)} autoFocus aria-label="Ta demande" placeholder="Ex. offres avec Power BI en CDI"
+          className="champ h-11 text-[15px] flex-1 min-w-0" />
+        {Reconnaissance && (
+          <button type="button" onClick={ecouter} disabled={ecoute} aria-label="Dicter" title="Dicter ta demande"
+            className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center ${ecoute ? "bg-ink text-white animate-pulse" : "bg-stone-100 text-ink hover:bg-stone-200"}`}><IcoMicro size={19} /></button>
+        )}
+        <button type="submit" disabled={!texte.trim()} aria-label="Envoyer" className="w-11 h-11 shrink-0 rounded-xl bg-ink text-white flex items-center justify-center disabled:opacity-40"><IcoFleche size={19} /></button>
+      </form>
+    </div>
+  );
+}
+
 function Dashboard({ userId, email }) {
   const [tab, setTab] = useState(IMPRIMER ? "refonte" : "radar");
   const [menu, setMenu] = useState(false);
@@ -297,6 +352,9 @@ function Dashboard({ userId, email }) {
 
   const [candidatures, setCandidatures] = useState([]);
   const [direct, setDirect] = useState(null); // candidature suivie en direct (« Postuler pour moi »)
+  const [assistant, setAssistant] = useState(false);
+  const [commande, setCommande] = useState(null); // dernière demande comprise, appliquée par l'onglet Offres
+  const [bulles, setBulles] = useState([{ texte: "Dis-moi ce que tu cherches : un outil, un pays, un contrat, une note… Je filtre les offres pour toi." }]);
   const [fContrat, setFContrat] = useState("Tous");
   const [fStatut, setFStatut] = useState("Tous");
 
@@ -453,13 +511,13 @@ function Dashboard({ userId, email }) {
   };
   // « Postuler pour moi » : CV adapté (réutilisé s'il existe) + ligne « À postuler » reliée à l'offre et au CV.
   // Le relais du PC (scripts/relais.mjs) lit ces lignes, remplit le formulaire et envoie la candidature.
-  async function postulerPourMoi(r) {
+  async function postulerPourMoi(r, { ouvrir = true } = {}) {
     const o = r.job_offers ?? {};
     const a = adaptations.find((x) => x.offer_id === r.offer_id && x.statut !== "erreur")
       || await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: annonceDe(o), ouvrir: false });
     if (!a) throw new Error("adaptation impossible");
     const ligne = await suivreDepuisRadar(r, "À postuler", { offer_id: r.offer_id, adaptation_id: a.id });
-    setDirect(ligne.id);
+    if (ouvrir) setDirect(ligne.id); // en mode swipe on enchaîne sans ouvrir le direct
   }
   // Offre déjà confiée à « Postuler pour moi » : id de sa ligne du Suivi, pour rouvrir le direct.
   const directDe = (offerId) => candidatures.find((c) => c.offer_id === offerId && c.adaptation_id)?.id;
@@ -486,6 +544,23 @@ function Dashboard({ userId, email }) {
     `Bonjour${c.contact ? " " + c.contact : ""}, je me permets de revenir vers vous concernant ma candidature au poste de ${c.poste} chez ${c.entreprise} (envoyée il y a ${joursDepuis(c.date_candidature)} jours). Je reste très motivé et disponible pour en échanger. Seriez-vous ouvert à un court échange cette semaine ?`;
 
   const filtrees = candidatures.filter((c) => (fContrat === "Tous" || c.contrat === fContrat) && (fStatut === "Tous" || c.statut === fStatut));
+  function demander(texte) {
+    const c = comprendre(texte);
+    const dire = (t) => setBulles((b) => [...b, { texte: t }]);
+    setBulles((b) => [...b, { moi: true, texte }]);
+    if (!c.compris) return dire("Je n'ai pas compris. Essaie « offres avec Power BI », « CDI en Suisse 75+ », « mes likées » ou « tout effacer ».");
+    const surOffres = c.reset || c.vue || c.piste || c.tri || c.mode || c.q !== undefined || Object.keys(c.f).length;
+    if (c.onglet && !surOffres) { aller(c.onglet); return dire(`C'est ouvert : ${c.dits.join(" · ")}.`); }
+    if (tab !== "radar") aller("radar");
+    setCommande({ ...c, id: Date.now() });
+    dire(`Compris : ${c.dits.join(" · ")}. Je cherche…`);
+  }
+  function resultat(id, n) {
+    if (commande?.id !== id) return;
+    setCommande(null); // sinon l'onglet Offres la rejouerait à son prochain affichage
+    setBulles((b) => [...b.slice(0, -1), { texte: `${b.at(-1).texte.replace(/ Je cherche…$/, "")} → ${n} offre${n > 1 ? "s" : ""}.${n ? "" : " Retire un critère ou dis « tout effacer »."}` }]);
+  }
+
   const tabs = [
     { id: "radar", label: "Offres", court: "Offres", Icon: IcoOffres },
     { id: "analyse", label: "Analyse", court: "Analyse", Icon: IcoAnalyse },
@@ -501,7 +576,7 @@ function Dashboard({ userId, email }) {
   );
 
   return (
-    <div className="min-h-screen bg-stone-100 text-ink pb-24 md:pb-10">
+    <div className="min-h-screen bg-stone-100 text-ink pb-28 md:pb-10">
       {/* En-tête */}
       <header className="no-print sticky top-0 z-30 bg-stone-100/90 backdrop-blur">
         <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 md:h-20 flex items-center gap-4">
@@ -542,7 +617,7 @@ function Dashboard({ userId, email }) {
         {err && <div role="alert" className="mb-5 px-4 py-3.5 rounded-xl bg-red-50 text-red-800 text-sm">{err}</div>}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
-        {tab === "radar" && <Radar onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} />}
+        {tab === "radar" && <Radar onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat} />}
 
         {tab === "analyse" && (
           <div className="flex flex-col gap-5">
@@ -728,12 +803,18 @@ function Dashboard({ userId, email }) {
 
       {direct && <Direct id={direct} onFermer={() => setDirect(null)} onMaj={majDirect} />}
 
-      {/* Barre d'onglets mobile */}
-      <nav aria-label="Principal" className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-stone-200 grid grid-cols-5" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+      {assistant && <Assistant messages={bulles} onEnvoyer={demander} onFermer={() => setAssistant(false)} />}
+      <button type="button" onClick={() => setAssistant((a) => !a)} aria-expanded={assistant} aria-label="Assistant" title="Assistant : demande-lui de filtrer les offres"
+        className="no-print fixed z-30 right-3 bottom-[calc(12px+env(safe-area-inset-bottom))] md:right-6 md:bottom-6 w-16 h-16 rounded-full bg-ink text-white shadow-xl shadow-black/25 flex items-center justify-center hover:bg-stone-800 transition">
+        {assistant ? <span className="text-xl" aria-hidden="true">✕</span> : <IcoParler size={26} />}
+      </button>
+
+      {/* Barre d'onglets mobile, flottante */}
+      <nav aria-label="Principal" className="no-print md:hidden fixed z-30 left-3 right-[84px] bottom-[calc(12px+env(safe-area-inset-bottom))] h-16 p-1.5 rounded-full bg-ink/95 backdrop-blur shadow-xl shadow-black/25 grid grid-cols-5">
         {tabs.map(({ id, court, Icon }) => (
           <button key={id} onClick={() => aller(id)} aria-current={tab === id ? "page" : undefined}
-            className={`h-16 flex flex-col items-center justify-center gap-1 text-[11.5px] ${tab === id ? "text-ink font-bold" : "text-stone-500 font-medium"}`}>
-            <Icon size={22} />{court}
+            className={`rounded-full flex flex-col items-center justify-center gap-0.5 text-[10.5px] transition ${tab === id ? "bg-white text-ink font-bold" : "text-white/60 font-medium hover:text-white"}`}>
+            <Icon size={19} />{court}
           </button>
         ))}
       </nav>
