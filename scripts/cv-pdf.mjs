@@ -23,15 +23,30 @@ if (id === "--connexion") {
   console.log("Connecte-toi à CVMatch dans la fenêtre Chrome qui s'ouvre, puis ferme-la.");
   process.exit(0);
 }
-// Lettre de motivation (texte de CV MATCH) → PDF A4, même police que le CV. Pour les sites qui veulent un fichier.
-//   node scripts/cv-pdf.mjs --lettre <lettre.txt> <fichier.pdf>
+// Lettre de motivation → PDF A4 au format d'une vraie lettre : coordonnées, destinataire, lieu et date DU JOUR, objet,
+// puis le corps écrit par CV MATCH. Pour les sites qui veulent un fichier.
+//   node scripts/cv-pdf.mjs --lettre <lettre.json> <fichier.pdf>    json : {nom, contact, entreprise, poste, lieu, lettre}
 if (id === "--lettre") {
-  const [txt, out] = process.argv.slice(3).map((p) => resolve(p));
-  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const [src, out] = process.argv.slice(3).map((p) => resolve(p));
+  const l = JSON.parse(readFileSync(src, "utf8"));
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const en = /^\s*(dear|to whom)/i.test(l.lettre);
+  // Coordonnées du CV, sans la mention de disponibilité (elle est dans la lettre, au mois en cours)
+  const contact = (l.contact || []).map((x) => (typeof x === "string" ? x : x.url || x.texte)).filter((x) => x && !/dispon|availab/i.test(x));
+  const ville = contact.find((x) => !/[@\d]|https?:/.test(x)) || "Paris";
+  const date = new Date().toLocaleDateString(en ? "en-GB" : "fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  const poste = String(l.poste || "").replace(/\s*\((h\/f|f\/h|m\/f|h\/f\/x)\)/i, "").trim();
   const html = resolve(dirname(out), "lettre.html");
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(html, `<!doctype html><meta charset="utf-8"><style>@page{size:A4;margin:25mm}
-body{font:11.5pt/1.55 Calibri,Carlito,Arial,sans-serif;color:#000;white-space:pre-line;margin:0}</style><body>${esc(readFileSync(txt, "utf8").trim())}`);
+  writeFileSync(html, `<!doctype html><meta charset="utf-8"><style>@page{size:A4;margin:16mm 20mm}
+body{font:10.5pt/1.42 Calibri,Carlito,Arial,sans-serif;color:#000;margin:0}
+.exp p,.dest p{margin:0}.dest{margin:3mm 0 0 55%}.date{margin:5mm 0 0 55%}.objet{margin:6mm 0 5mm;font-weight:bold}
+.corps{white-space:pre-line;text-align:justify}</style><body>
+<div class="exp"><p><b>${esc(l.nom)}</b></p>${contact.map((x) => `<p>${esc(x)}</p>`).join("")}</div>
+<div class="dest"><p><b>${esc(l.entreprise)}</b></p><p>${en ? "Recruitment Team" : "Service Recrutement"}</p>${l.lieu ? `<p>${esc(l.lieu)}</p>` : ""}</div>
+<p class="date">${esc(ville)}, ${en ? "" : "le "}${date}</p>
+<p class="objet">${en ? "Subject: Application for the position of" : "Objet : Candidature au poste de"} ${esc(poste)}</p>
+<div class="corps">${esc(String(l.lettre).trim())}</div>`);
   rmSync(out, { force: true });
   execFileSync(chrome, ["--headless=new", "--no-first-run", "--no-pdf-header-footer", `--print-to-pdf=${out}`, pathToFileURL(html).href], { stdio: "ignore" });
   rmSync(html, { force: true });

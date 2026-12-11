@@ -70,15 +70,16 @@ ${c.reponses || "(aucune)"}
    pré-remplie par Chrome.
 5. Remplis : identité et coordonnées ci-dessus ; CV = file_upload du PDF sur le champ fichier trouvé par find (ne clique
    pas le bouton de fichier) ; questions libres = 2 à 4 phrases tirées du CV, langue de l'annonce, rien d'inventé.
-   Lettre de motivation : seulement si le formulaire en demande une (champ texte) : 150 à 220 mots, langue de l'annonce,
-   « Madame, Monsieur, », 3 courts paragraphes (pourquoi ce poste d'après l'annonce ; 2 réalisations précises du CV ;
-   disponibilité), signée ${c.nom}. Si un FICHIER de lettre est demandé : file_upload de la LETTRE EN PDF ci-dessus
+   Lettre de motivation : seulement si le formulaire en demande une. Champ texte : ${c.lettre
+     ? "colle la LETTRE DE CV MATCH ci-dessous telle quelle"
+     : `écris-en une (300 à 400 mots, langue de l'annonce, « Madame, Monsieur, », accroche sur le poste et l'entreprise, profil, 3 réalisations chiffrées du CV reliées aux missions, disponibilité dès ${new Date().toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}, demande d'entretien, formule de politesse complète, signée ${c.nom})`}.
+   Si un FICHIER de lettre est demandé : file_upload de la LETTRE EN PDF ci-dessus
    (même méthode que le CV) ; s'il n'y en a pas et que le fichier est obligatoire : BLOQUÉE.
    Coche les cases obligatoires pour postuler (politique de confidentialité, traitement des données). Ne coche jamais
    newsletter, alertes ou offres marketing.
 6. Envoie (bouton Envoyer / Submit / Postuler), puis vérifie la page ou le message de confirmation.
 
-CV D'HIVAN (texte) :
+${c.lettre ? `LETTRE DE CV MATCH (pour un champ texte) :\n${c.lettre}\n\n` : ""}CV D'HIVAN (texte) :
 ${c.cv_text || ""}
 
 ANNONCE :
@@ -153,11 +154,12 @@ async function postuler(c) {
   // Lettre de CV MATCH en PDF, jointe seulement si le site veut un fichier (Mon VIE via par ex.)
   let lettre = "";
   if (c.lettre) {
-    const txt = resolve(RACINE, "candidatures", c.adaptation_id, "lettre.txt");
+    const src = resolve(RACINE, "candidatures", c.adaptation_id, "lettre.json");
     lettre = resolve(RACINE, "candidatures", c.adaptation_id, `Lettre ${propre(c.nom)} - ${propre(c.poste)}.pdf`);
     try {
-      writeFileSync(txt, c.lettre);
-      execFileSync(process.execPath, [resolve(RACINE, "scripts", "cv-pdf.mjs"), "--lettre", txt, lettre], { stdio: "pipe" });
+      mkdirSync(resolve(RACINE, "candidatures", c.adaptation_id), { recursive: true });
+      writeFileSync(src, JSON.stringify({ nom: c.nom, contact: c.contact, entreprise: c.entreprise, poste: c.poste, lieu: c.lieu, lettre: c.lettre }));
+      execFileSync(process.execPath, [resolve(RACINE, "scripts", "cv-pdf.mjs"), "--lettre", src, lettre], { stdio: "pipe" });
     } catch (err) { log(`  PDF de la lettre impossible (${err.message.slice(0, 200)})`); lettre = ""; }
   }
 
