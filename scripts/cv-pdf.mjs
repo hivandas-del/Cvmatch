@@ -3,8 +3,9 @@
 //   node scripts/cv-pdf.mjs --connexion                    ouvre ce Chrome pour te connecter une fois (ferme-le ensuite)
 //   node scripts/cv-pdf.mjs <adaptation_id> <fichier.pdf>  écrit le PDF
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const APP = process.env.CVMATCH_URL || "https://cvmatch-bice.vercel.app";
 const PROFIL = resolve(import.meta.dirname, "..", ".chrome-cvmatch");
@@ -20,6 +21,22 @@ const [id, sortie] = process.argv.slice(2);
 if (id === "--connexion") {
   spawn(chrome, [`--user-data-dir=${PROFIL}`, "--no-first-run", APP], { detached: true, stdio: "ignore" }).unref();
   console.log("Connecte-toi à CVMatch dans la fenêtre Chrome qui s'ouvre, puis ferme-la.");
+  process.exit(0);
+}
+// Lettre de motivation (texte de CV MATCH) → PDF A4, même police que le CV. Pour les sites qui veulent un fichier.
+//   node scripts/cv-pdf.mjs --lettre <lettre.txt> <fichier.pdf>
+if (id === "--lettre") {
+  const [txt, out] = process.argv.slice(3).map((p) => resolve(p));
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const html = resolve(dirname(out), "lettre.html");
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(html, `<!doctype html><meta charset="utf-8"><style>@page{size:A4;margin:25mm}
+body{font:11.5pt/1.55 Calibri,Carlito,Arial,sans-serif;color:#000;white-space:pre-line;margin:0}</style><body>${esc(readFileSync(txt, "utf8").trim())}`);
+  rmSync(out, { force: true });
+  execFileSync(chrome, ["--headless=new", "--no-first-run", "--no-pdf-header-footer", `--print-to-pdf=${out}`, pathToFileURL(html).href], { stdio: "ignore" });
+  rmSync(html, { force: true });
+  if (!existsSync(out)) { console.error("Chrome n'a pas écrit le PDF de la lettre."); process.exit(3); }
+  console.log(out);
   process.exit(0);
 }
 if (!/^[0-9a-f-]{36}$/i.test(id || "") || !sortie) {
