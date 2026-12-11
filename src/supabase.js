@@ -240,3 +240,17 @@ export async function declencherAnalyse(id) {
   if (!res.ok) return { declenche: false, raison: out.error || `http_${res.status}` };
   return out;
 }
+
+// Assistant : ids des offres dont le titre ou l'annonce contient les mots (groupes = ET, mots d'un groupe = OU).
+export async function chercherDansAnnonces(groupes) {
+  const propre = (p) => p.replace(/[",()*%\\]/g, " ").trim();
+  const ids = [];
+  for (let page = 0; ; page++) {
+    let req = supabase.from("job_offers").select("id");
+    for (const g of groupes) req = req.or(g.flatMap((p) => [`title.ilike."*${propre(p)}*"`, `description.ilike."*${propre(p)}*"`]).join(","));
+    const { data, error } = await req.order("id").range(page * 1000, page * 1000 + 999);
+    if (error) throw error;
+    ids.push(...data.map((d) => d.id));
+    if (data.length < 1000) return ids;
+  }
+}

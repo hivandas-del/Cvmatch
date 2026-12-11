@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  chargerOffres, chargerDescription, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar,
+  chargerOffres, chargerDescription, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
 } from "./supabase";
 import { tonScore, LEGENDE } from "./ui";
 
@@ -15,7 +15,7 @@ const SOURCES = [["sites", "Sites carrières"], ["Business France VIE", "Busines
   ["jobs.ch", "jobs.ch"], ["jobup.ch", "jobup.ch"], ["Job-Room", "Job-Room (CH)"], ["Jobs.lu", "Jobs.lu"], ["Actiris", "Actiris (BE)"], ["ictjob", "ictjob (BE)"],
   ["MyCareersFuture", "MyCareersFuture (SG)"], ["Télétravail", "Télétravail"]];
 const NOTES = [["toutes", "Toutes"], ["ia", "Notées par l'IA"], ["pre", "En attente de note"]];
-const FILTRES_VIDES = { seuil: 0, periode: 0, contrats: [], sources: [], pays: [], secteurs: [], note: "toutes", salaire: false, remote: false };
+const FILTRES_VIDES = { seuil: 0, periode: 0, contrats: [], sources: [], pays: [], secteurs: [], note: "toutes", salaire: false, remote: false, mots: [] };
 // Nouvelle clé : l'ancienne avait mémorisé note = "ia", qui aurait continué à cacher les offres pas encore notées.
 const CLE_FILTRES = "cvmatch.filtres.v2";
 const famille = (src = "") => (src.startsWith("Carrières") ? "sites" : src.startsWith("JSearch") ? "JSearch" : ["Himalayas", "Jobicy"].includes(src) ? "Télétravail" : src);
@@ -31,7 +31,9 @@ const lireFiltres = () => {
 };
 const nbActifs = (f) =>
   (f.seuil ? 1 : 0) + (f.periode ? 1 : 0) + f.contrats.length + f.sources.length + f.pays.length + f.secteurs.length
-  + (f.note !== "toutes" ? 1 : 0) + (f.salaire ? 1 : 0) + (f.remote ? 1 : 0);
+  + (f.note !== "toutes" ? 1 : 0) + (f.salaire ? 1 : 0) + (f.remote ? 1 : 0) + (f.mots?.length ? 1 : 0);
+// [["power bi", "tableau"], ["python"]] → « power bi » ou « tableau » et « python »
+const texteMots = (mots) => mots.map((g) => g.map((p) => `« ${p} »`).join(" ou ")).join(" et ");
 const VUES = [["a_voir", "À regarder"], ["nouveau", "Nouvelles"], ["likees", "Likées ♥"], ["ajoute", "Ajoutées au suivi"], ["ignore", "Ignorées"]];
 const pisteLabel = { A: "CDI IDF", B: "International", VIE: "VIE" };
 const API_SOURCES = ["France Travail", "Adzuna", "JSearch", "Business France VIE", "Welcome to the Jungle", "LinkedIn", "HelloWork", "Jobijoba",
@@ -331,6 +333,150 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
   );
 }
 
+// ---------- mode swipe : une carte à la fois, à droite = Postuler, à gauche = Pas pour moi ----------
+const SEUIL_SWIPE = 110;
+function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
+  const [passees, setPassees] = useState(() => new Set());
+  const [dx, setDx] = useState(0);
+  const [sortie, setSortie] = useState(0); // -1 ou 1 pendant que la carte part
+  const [attente, setAttente] = useState(null); // dernière action, annulable 7 s
+  const debut = useRef(null);
+  const attenteRef = useRef(null);
+  const reste = liste.filter((x) => !passees.has(x.offer_id));
+  const r = reste[0];
+  const suivante = reste[1];
+  useEffect(() => { if (r) onCharger(r); if (suivante) onCharger(suivante); }, [r?.offer_id, suivante?.offer_id]); // eslint-disable-line
+
+  // L'action part 7 s après le swipe (à droite, la candidature est envoyée pour de vrai) : le temps d'annuler un geste raté.
+  const executer = useRef();
+  executer.current = (a) => (a.dir > 0 ? a.r.status !== "ajoute" && actions(a.r).onPourMoi({ ouvrir: false }) : onIgnorer(a.r));
+  const vider = () => {
+    const a = attenteRef.current;
+    if (!a) return;
+    clearTimeout(a.timer); attenteRef.current = null; setAttente(null);
+    executer.current(a);
+  };
+  useEffect(() => vider, []); // on quitte le mode swipe : ce qui attendait part tout de suite
+  const annuler = () => {
+    const a = attenteRef.current;
+    if (!a) return;
+    clearTimeout(a.timer); attenteRef.current = null; setAttente(null);
+    setPassees((p) => { const n = new Set(p); n.delete(a.r.offer_id); return n; });
+  };
+  function partir(dir) {
+    if (!r || sortie) return;
+    vider();
+    setSortie(dir || 1);
+    setTimeout(() => {
+      if (dir) { const a = { r, dir, timer: setTimeout(vider, 7000) }; attenteRef.current = a; setAttente(a); }
+      setPassees((p) => new Set(p).add(r.offer_id));
+      setSortie(0); setDx(0);
+    }, 200);
+  }
+  useEffect(() => {
+    const k = (e) => {
+      if (e.target.closest?.("input, textarea, select, [role=dialog]")) return;
+      if (e.key === "ArrowRight") partir(1);
+      if (e.key === "ArrowLeft") partir(-1);
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
+
+  const glisse = debut.current?.pris;
+  const bas = (e) => { if (e.button === 0) debut.current = { x: e.clientX, pris: false }; };
+  const bouge = (e) => {
+    const d = debut.current;
+    if (!d) return;
+    const v = e.clientX - d.x;
+    if (!d.pris && Math.abs(v) > 10) { d.pris = true; e.currentTarget.setPointerCapture(e.pointerId); }
+    if (d.pris) setDx(v);
+  };
+  const lache = () => {
+    const pris = debut.current?.pris;
+    debut.current = null;
+    if (!pris) return;
+    if (dx > SEUIL_SWIPE) partir(1); else if (dx < -SEUIL_SWIPE) partir(-1); else setDx(0);
+  };
+
+  const toast = attente && (
+    <div role="status" className="fixed z-40 inset-x-3 bottom-[calc(92px+env(safe-area-inset-bottom))] md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:bottom-6 md:w-[440px] flex items-center gap-3 rounded-2xl bg-ink text-white pl-4 pr-2 h-14 text-sm shadow-xl shadow-black/20">
+      <span className="flex-1 min-w-0 truncate">{attente.dir > 0 ? "Candidature lancée" : "Pas pour moi"} · {attente.r.job_offers?.title}</span>
+      <button type="button" onClick={annuler} className="h-10 px-3 rounded-xl font-semibold bg-white/10 hover:bg-white/20 shrink-0">Annuler</button>
+    </div>
+  );
+  if (!r) return (
+    <div className="carte p-10 text-center">
+      <p className="m-0 text-[15px] font-semibold">Tu as tout vu ici.</p>
+      <p className="mt-1.5 mb-4 text-sm text-stone-600">Change de vue ou de filtres, ou repasse sur les offres laissées pour plus tard.</p>
+      {passees.size > 0 && <button type="button" onClick={() => setPassees(new Set())} className="btn-gris btn-sm">Revoir les {passees.size} passées</button>}
+      {toast}
+    </div>
+  );
+
+  const o = r.job_offers ?? {};
+  const raisons = Array.isArray(r.reasons) ? r.reasons : [];
+  const a = actions(r);
+  const rot = sortie ? sortie * 14 : dx / 24;
+  return (
+    <div className="flex flex-col items-center gap-4">
+      <div className="relative w-full max-w-xl h-[66dvh] min-h-[440px] max-h-[720px]">
+        {suivante && <div aria-hidden="true" className="absolute inset-0 carte translate-y-3 scale-[0.95] opacity-60" />}
+        <article key={r.offer_id} onPointerDown={bas} onPointerMove={bouge} onPointerUp={lache} onPointerCancel={() => { debut.current = null; setDx(0); }}
+          aria-label={`${o.title} chez ${o.company || "entreprise non précisée"}`}
+          style={{ transform: `translateX(${sortie ? `${sortie * 130}%` : `${dx}px`}) rotate(${rot}deg)`, transition: glisse ? "none" : "transform .2s ease-out" }}
+          className="absolute inset-0 carte shadow-xl shadow-black/5 flex flex-col overflow-hidden select-none touch-pan-y cursor-grab active:cursor-grabbing motion-reduce:transition-none">
+          <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, dx / SEUIL_SWIPE)) }}
+            className="pointer-events-none absolute z-10 top-6 left-5 -rotate-12 px-3 py-1.5 rounded-lg bg-ink text-white text-[15px] font-bold uppercase tracking-wider">Postuler</span>
+          <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, -dx / SEUIL_SWIPE)) }}
+            className="pointer-events-none absolute z-10 top-6 right-5 rotate-12 px-3 py-1.5 rounded-lg bg-white border-2 border-ink text-ink text-[15px] font-bold uppercase tracking-wider">Pas pour moi</span>
+          <div className="p-5 pb-4 flex flex-col gap-3.5 border-b border-stone-100">
+            <div className="flex gap-3.5">
+              <Pastille r={r} />
+              <div className="min-w-0 flex-1">
+                <h2 className="m-0 text-[18px] font-semibold leading-snug tracking-[-0.01em] break-words line-clamp-3">{o.title}</h2>
+                <p className="m-0 mt-0.5 text-sm text-stone-600 truncate">{o.company || "Entreprise non précisée"}{o.location && ` · ${o.location}`}</p>
+              </div>
+              <Coeur actif={r.liked} onClick={a.onLike} />
+            </div>
+            <Puces r={r} />
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-5 flex flex-col gap-4">
+            {(r.verdict || raisons.length > 0) && (
+              <div className="flex flex-col gap-1.5">
+                {r.verdict && <p className="m-0 text-[14.5px] leading-relaxed text-stone-700">{r.verdict}</p>}
+                {raisons.slice(0, 4).map((x, i) => <p key={i} className="m-0 text-[13.5px] text-stone-600 flex gap-2"><span className="text-stone-400">→</span><span>{x}</span></p>)}
+              </div>
+            )}
+            <div className="flex flex-col gap-1.5">
+              <h3 className="m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500">L'annonce</h3>
+              {o.description === undefined
+                ? <p className="m-0 text-[13.5px] text-stone-500">Chargement de l'annonce…</p>
+                : o.description
+                  ? <div className="text-[14px] leading-relaxed text-stone-700 whitespace-pre-line break-words">{o.description}</div>
+                  : <p className="m-0 text-[13.5px] text-stone-500">Pas de texte récupéré pour cette annonce.</p>}
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => onOuvrir(r)} className="btn-gris btn-sm flex-1">Fiche complète</button>
+              <a href={lienPostuler(o)} target="_blank" rel="noreferrer" draggable={false} onClick={a.onLien} className="btn-gris btn-sm flex-1">Voir l'annonce <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </article>
+      </div>
+      <div className="flex items-center justify-center gap-3">
+        <button type="button" onClick={() => partir(-1)} aria-label="Pas pour moi" title="Pas pour moi (flèche gauche)"
+          className="w-14 h-14 rounded-full bg-white text-ink text-xl shadow-sm hover:bg-stone-50 flex items-center justify-center">✕</button>
+        <button type="button" onClick={() => partir(0)} title="Plus tard : la carte passe sans rien changer"
+          className="h-12 px-4 rounded-full bg-white text-stone-600 text-sm font-semibold shadow-sm hover:text-ink">Plus tard</button>
+        <button type="button" onClick={() => partir(1)} disabled={r.status === "ajoute"} aria-label="Postuler" title="Postuler pour moi (flèche droite)"
+          className="h-14 px-6 rounded-full bg-ink text-white font-semibold shadow-sm hover:bg-stone-800 disabled:opacity-40">{r.status === "ajoute" ? "Dans ton suivi ✓" : "Postuler"}</button>
+      </div>
+      <p className="m-0 text-[12.5px] text-stone-500 text-center">Glisse à droite pour postuler, à gauche si ce n'est pas pour toi · {reste.length} offre{reste.length > 1 ? "s" : ""}</p>
+      {toast}
+    </div>
+  );
+}
+
 // ---------- sources & sites carrières ----------
 function Sources({ journal, sites, setSites, setMsg }) {
   const [url, setUrl] = useState("");
@@ -431,9 +577,10 @@ function Sources({ journal, sites, setSites, setMsg }) {
 }
 
 // ---------- onglet principal ----------
-const selectCls = "h-11 flex-1 sm:flex-none min-w-0 px-3 rounded-xl bg-white text-sm font-semibold cursor-pointer outline-none";
+const selectCls = "h-11 order-1 sm:order-none basis-[calc(50%-4px)] sm:basis-auto flex-1 sm:flex-none min-w-0 px-3 rounded-xl bg-white text-sm font-semibold cursor-pointer outline-none";
 
-export default function Radar({ onSuivi, onPourMoi, directDe, onDirect }) {
+const CLE_MODE = "cvmatch.mode";
+export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande, onResultat }) {
   const [rows, setRows] = useState([]);
   const [exclues, setExclues] = useState(0);
   const [journal, setJournal] = useState([]);
@@ -450,6 +597,9 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect }) {
   const [fiche, setFiche] = useState(null);
   const [nb, setNb] = useState(30);
   const [voirSources, setVoirSources] = useState(false);
+  const [mode, setMode] = useState(() => localStorage.getItem(CLE_MODE) || "liste");
+  const [idsMots, setIdsMots] = useState(null); // offres dont l'annonce contient les mots de l'assistant (null = en cours)
+  const [enAttente, setEnAttente] = useState(null); // commande de l'assistant appliquée, en attente du résultat
 
   async function recharger() {
     const [o, x, j, s] = await Promise.all([chargerOffres(), compterExclues(), chargerJournal(), chargerSites()]);
@@ -462,6 +612,31 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect }) {
     recharger().catch((e) => setMsg(e.message)).finally(() => setCharge(false));
   }, []);
   useEffect(() => { try { localStorage.setItem(CLE_FILTRES, JSON.stringify(f)); } catch { /* stockage indisponible */ } setNb(30); }, [f]);
+  useEffect(() => { try { localStorage.setItem(CLE_MODE, mode); } catch { /* stockage indisponible */ } }, [mode]);
+  const cleMots = JSON.stringify(f.mots ?? []);
+  useEffect(() => {
+    if (!f.mots?.length) return;
+    let actif = true;
+    setIdsMots(null);
+    chercherDansAnnonces(f.mots)
+      .then((ids) => actif && setIdsMots(new Set(ids)))
+      .catch((e) => { if (actif) { setIdsMots(new Set()); setMsg(`Recherche dans les annonces impossible : ${e.message}`); } });
+    return () => { actif = false; };
+  }, [cleMots]); // eslint-disable-line
+  // Assistant : applique la commande (filtres fusionnés, mots remplacés), puis renvoie le nombre d'offres quand tout est chargé.
+  useEffect(() => {
+    if (!commande) return;
+    const c = commande;
+    setF((x) => ({ ...(c.reset ? FILTRES_VIDES : x), ...c.f }));
+    if (c.reset) { setPiste("all"); setQ(""); setVue("a_voir"); }
+    if (c.piste) setPiste(c.piste);
+    if (c.vue) setVue(c.vue);
+    if (c.tri) setTri(c.tri);
+    if (c.q !== undefined) setQ(c.q);
+    if (c.mode) setMode(c.mode);
+    setVoirFiltres(false);
+    setEnAttente(c.id);
+  }, [commande?.id]); // eslint-disable-line
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(""), 6000); return () => clearTimeout(t); }, [msg]);
 
   async function lancer(action) {
@@ -548,16 +723,23 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect }) {
       .filter((r) => f.note === "toutes" || (f.note === "ia" ? r.scored_by === "ia" : r.scored_by !== "ia"))
       .filter((r) => !f.salaire || sal(r) > 0)
       .filter((r) => !f.remote || r.job_offers?.remote)
+      .filter((r) => !f.mots?.length || idsMots?.has(r.offer_id))
       .sort(ordre);
-  }, [base, f, tri, secteurDe]);
+  }, [base, f, tri, secteurDe, idsMots]);
+  const motsEnCours = f.mots?.length > 0 && !idsMots;
+  useEffect(() => {
+    if (enAttente == null || charge || motsEnCours) return;
+    onResultat?.(enAttente, filtrees.length);
+    setEnAttente(null);
+  }, [enAttente, charge, motsEnCours, filtrees.length]); // eslint-disable-line
   const actifs = nbActifs(f);
   // Actions communes à la carte et à la fiche.
   const actions = (r) => ({
     onLike: () => aimer(r),
     onLien: (e) => { e.stopPropagation(); marquerVu(r); },
-    onPourMoi: async () => {
+    onPourMoi: async (opts) => {
       marquerVu(r);
-      try { await onPourMoi(await avecDescription(r)); await statut(r, "ajoute"); }
+      try { await onPourMoi(await avecDescription(r), opts); await statut(r, "ajoute"); }
       catch { setMsg("Mise en file impossible (CV du profil ou annonce manquants ?)."); }
     },
     onDirect: directDe(r.offer_id) && (() => onDirect(directDe(r.offer_id))),
@@ -616,6 +798,12 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect }) {
             Filtres
             {actifs > 0 && <span className={`min-w-5 h-5 px-1.5 rounded-full text-[11.5px] leading-5 text-center ${voirFiltres ? "bg-white text-ink" : "bg-ink text-white"}`}>{actifs}</span>}
           </button>
+          <div role="group" aria-label="Affichage" className="h-11 p-1 shrink-0 rounded-xl bg-white flex">
+            {[["liste", "Liste"], ["swipe", "Swipe"]].map(([v, l]) => (
+              <button key={v} type="button" onClick={() => setMode(v)} aria-pressed={mode === v}
+                className={`px-3 rounded-lg text-sm font-semibold transition ${mode === v ? "bg-ink text-white" : "text-stone-600 hover:text-ink"}`}>{l}</button>
+            ))}
+          </div>
           <select aria-label="Trier par" value={tri} onChange={(e) => setTri(e.target.value)} className={selectCls}>
             {TRIS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
@@ -632,7 +820,11 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect }) {
       {voirFiltres && <PanneauFiltres f={f} setF={setF} options={options} total={filtrees.length} onFermer={() => setVoirFiltres(false)} />}
       {!voirFiltres && actifs > 0 && (
         <div className="flex flex-wrap items-center gap-2 -mt-2 text-[13px] text-stone-600">
-          <span>{filtrees.length} offre{filtrees.length > 1 ? "s" : ""} sur {base.length} avec {actifs} filtre{actifs > 1 ? "s" : ""}</span>
+          <span>{motsEnCours ? "Recherche dans les annonces…" : `${filtrees.length} offre${filtrees.length > 1 ? "s" : ""} sur ${base.length} avec ${actifs} filtre${actifs > 1 ? "s" : ""}`}</span>
+          {f.mots?.length > 0 && (
+            <span className="puce bg-white text-ink font-medium gap-1.5">Annonce contient {texteMots(f.mots)}
+              <button type="button" onClick={() => setF((x) => ({ ...x, mots: [] }))} aria-label="Retirer les mots" className="text-stone-500 hover:text-ink">✕</button></span>
+          )}
           <button onClick={() => setF(FILTRES_VIDES)} className="underline underline-offset-2 hover:text-ink">tout effacer</button>
         </div>
       )}
@@ -642,8 +834,11 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect }) {
       {voirSources && <Sources journal={journal} sites={sites} setSites={setSites} setMsg={setMsg} />}
 
       {/* Liste */}
-      {charge ? (
+      {charge || motsEnCours ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{[0, 1, 2].map((i) => <div key={i} className="h-60 carte animate-pulse" />)}</div>
+      ) : mode === "swipe" && filtrees.length > 0 ? (
+        <Swipe liste={filtrees} actions={actions} onIgnorer={(r) => statut(r, "ignore")} onCharger={avecDescription}
+          onOuvrir={(r) => setFiche(r.offer_id)} />
       ) : filtrees.length === 0 ? (
         <div className="carte p-10 text-center">
           <p className="m-0 text-[15px] font-semibold">{rows.length ? "Aucune offre avec ces filtres." : "Pas encore d'offres."}</p>
