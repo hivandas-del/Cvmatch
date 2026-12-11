@@ -81,7 +81,7 @@ export async function chargerProfil() {
   return data;
 }
 // ---------- Mon profil : CV + « ce que je cherche » → brief du radar (calé par Claude) ----------
-const COLS_PROFIL = "cv_text, souhaits_text, cv_fichier, souhaits_fichier, profil_statut, profil_synthese, profil_erreur, profil_session_url, brief, reponses_text, updated_at";
+const COLS_PROFIL = "cv_text, souhaits_text, cv_fichier, souhaits_fichier, profil_statut, profil_synthese, profil_erreur, profil_session_url, brief, reponses_text, competences, updated_at";
 export async function chargerProfilComplet() {
   const { data, error } = await supabase.from("search_profiles").select(COLS_PROFIL).maybeSingle();
   if (error) throw error;
@@ -105,6 +105,14 @@ export async function enregistrerReponses(reponses_text) {
   const { error } = await supabase.from("search_profiles").update({ reponses_text }).eq("user_id", session?.user?.id);
   if (error) throw error;
 }
+// Mon profil : compétences cochées ({nom: "oui"|"non"|"?"}) et postes visés modifiés à la main (brief du radar).
+async function majProfil(patch) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const { error } = await supabase.from("search_profiles").update(patch).eq("user_id", session?.user?.id);
+  if (error) throw error;
+}
+export const enregistrerCompetences = (competences) => majProfil({ competences });
+export const enregistrerBrief = (brief) => majProfil({ brief });
 export async function declencherProfil() {
   const { data: { session } } = await supabase.auth.getSession();
   const res = await fetch(`${URL}/functions/v1/adapter-cv`, {
