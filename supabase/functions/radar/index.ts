@@ -874,7 +874,7 @@ const JUNIOR = ["junior", "graduate", "entry level", "jeune diplome", "debutant"
 // les postes de conseil junior IA/data étaient sous-notés, les postes de dev / recherche / infra sur-notés.
 const CONSULT_FIT = /\bconsultant\b.*\b(ia|ai|data|bi|transformation|digital|digitale|automation|automatisation|analytics|power bi)\b|\b(ia|ai|data|bi|transformation|digital|digitale|automation|analytics)\b.*\bconsultant\b/;
 const JUNIOR_TITLE = /\b(junior|graduate|new grad|associate|jeune diplome|early career|entry level)\b/;
-const DEV_TITLE = /\b(research|researcher|phd|full ?stack|developer|developpeur|developpeuse|software engineer|architect|architecte|infrastructure|platform|mlops|devops|cloud engineer|forward deployed|back ?end|front ?end|securite|security|cyber|cybersecurite)\b/;
+const DEV_TITLE = /\b(research|researcher|phd|full ?stack|developer|developpeur|developpeuse|software engineer|architect|architecte|infrastructure|platform|mlops|devops|cloud engineer|back ?end|front ?end|securite|security|cyber|cybersecurite)\b/;
 const AI_ENG_TITLE = /\b((ai|ml|llm|genai|ia|machine learning)\s+engineer|ingenieur\s+(ia|llm))\b/;
 // Annonce rédigée dans une langue locale que le candidat ne parle pas (allemand, néerlandais, italien, nordique).
 const LOCAL_WORDS = /\b(und|der|die|das|mit|fur|wir|ihre|het|een|wij|voor|naar|della|per|con|nostro|og|vi|med|som|ikke)\b/g;
