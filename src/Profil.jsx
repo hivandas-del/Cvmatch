@@ -116,7 +116,7 @@ function Synthese({ profil, onAller, rescore }) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Bloc titre="Postes visés en priorité"><Puces items={b.titres_p1} fort /></Bloc>
         {!!b.titres_p2?.length && <Bloc titre="Aussi pertinents"><Puces items={b.titres_p2} /></Bloc>}
-        {!!b.competences?.length && <Bloc titre="Compétences mises en avant"><Puces items={b.competences.slice(0, 18)} /></Bloc>}
+        {!!b.competences?.length && <Bloc titre="Compétences mises en avant"><Puces items={b.competences} /></Bloc>}
         <Bloc titre="Où et comment">
           <ul className="m-0 p-0 list-none flex flex-col gap-1.5 text-[14.5px]">
             {pa.actif !== false && (
