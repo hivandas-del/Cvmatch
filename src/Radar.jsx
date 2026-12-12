@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  chargerOffres, chargerDescription, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
+  chargerOffres, chargerDescription, trouverContacts, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
 } from "./supabase";
 import { tonScore, LEGENDE } from "./ui";
 
@@ -257,6 +257,71 @@ function OffreCard({ r, onOuvrir, onLike, onPostule, onPourMoi, onDirect, onIgno
   );
 }
 
+// Noms + emails des RH et managers via treg.to (payant au résultat) : seulement au clic, puis gardés pour ne pas repayer.
+// ponytail: gardés dans ce navigateur seulement ; une colonne en base si tu t'en sers sur plusieurs appareils.
+function ContactsTreg({ offerId }) {
+  const cle = `cvmatch.contacts.${offerId}`;
+  const [res, setRes] = useState(() => { try { return JSON.parse(localStorage.getItem(cle)); } catch { return null; } });
+  const [charge, setCharge] = useState(null); // "liste" ou "rh0", "managers2"…
+  const [err, setErr] = useState("");
+  const garder = (v) => { setRes(v); localStorage.setItem(cle, JSON.stringify(v)); };
+  const lancer = async (quoi, f) => {
+    setCharge(quoi); setErr("");
+    try { await f(); } catch (e) { setErr(e.message || String(e)); }
+    setCharge(null);
+  };
+  const chercher = () => lancer("liste", async () => garder(await trouverContacts({ offer_id: offerId })));
+  const email = (g, i) => lancer(g + i, async () => {
+    const p = res[g][i];
+    const out = await trouverContacts({ offer_id: offerId, personne: { nom: p.nom, linkedin: p.linkedin }, domaine: res.domaine });
+    garder({ ...res, [g]: res[g].map((x, j) => (j === i ? { ...x, email: out.email || "", verifie: out.verifie } : x)) });
+  });
+
+  if (!res) return (
+    <div className="flex flex-col gap-1.5">
+      <button type="button" onClick={chercher} disabled={!!charge} className="btn-noir btn-sm self-start">
+        {charge ? "Recherche des contacts…" : "Trouver les noms et emails"}</button>
+      <p className="m-0 text-[12.5px] text-stone-500">Via treg.to : quelques centimes, rien n'est payé s'il ne trouve personne.</p>
+      {err && <p className="m-0 text-[13px] text-red-700">{err}</p>}
+    </div>
+  );
+  const groupes = [["rh", "RH et recruteurs"], ["managers", "Managers data / IA"]];
+  const vide = !res.rh?.length && !res.managers?.length;
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="m-0 text-[12.5px] text-stone-500">
+        {res.domaine ? <>Entreprise trouvée : <b className="text-stone-700">{res.entreprise}</b> ({res.domaine})</> : "Entreprise introuvable chez treg."}
+        {" · "}<button type="button" onClick={chercher} disabled={!!charge} className="underline underline-offset-2">{charge === "liste" ? "recherche…" : "relancer"}</button>
+      </p>
+      {vide && res.domaine && <p className="m-0 text-[13.5px] text-stone-600">Personne trouvée : passe par les recherches LinkedIn ci-dessous.</p>}
+      {groupes.map(([g, titre]) => res[g]?.length > 0 && (
+        <div key={g} className="flex flex-col gap-1.5">
+          <p className="m-0 text-[12.5px] font-semibold text-stone-600">{titre}</p>
+          <ul className="m-0 p-0 list-none flex flex-col divide-y divide-stone-100">
+            {res[g].map((p, i) => (
+              <li key={i} className="py-2 flex items-start gap-3 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-[14px] font-medium break-words">{p.nom}</p>
+                  {(p.poste || p.lieu) && <p className="m-0 text-[12.5px] text-stone-500 break-words">{[p.poste, p.lieu].filter(Boolean).join(" · ")}</p>}
+                  {p.email
+                    ? <p className="m-0 text-[13px] break-all"><a href={`mailto:${p.email}`} className="underline underline-offset-2">{p.email}</a>{p.verifie && <span className="text-stone-500"> · vérifié</span>}</p>
+                    : p.email === "" && <p className="m-0 text-[12.5px] text-stone-500">Pas d'email trouvé</p>}
+                </div>
+                {p.linkedin && <a href={p.linkedin} target="_blank" rel="noreferrer" className="btn-gris btn-sm shrink-0" aria-label={`LinkedIn de ${p.nom}`}>in ↗</a>}
+                {p.email == null && (
+                  <button type="button" onClick={() => email(g, i)} disabled={!!charge} className="btn-gris btn-sm shrink-0">
+                    {charge === g + i ? "…" : "Email"}</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {err && <p className="m-0 text-[13px] text-red-700">{err}</p>}
+    </div>
+  );
+}
+
 // ---------- fiche détail (clic sur une carte) ----------
 function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
   const o = r.job_offers ?? {};
@@ -300,6 +365,7 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
 
           <section className="flex flex-col gap-2.5">
             <h3 className="m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500">Contacts</h3>
+            {o.company && <ContactsTreg key={r.offer_id} offerId={r.offer_id} />}
             {o.company ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <a href={rechLinkedIn(`${ent} AND (recruteur OR recruiter OR "talent acquisition" OR RH OR HR)`)} target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">

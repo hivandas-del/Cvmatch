@@ -68,6 +68,15 @@ export async function chargerDescription(offerId) {
   if (error) throw error;
   return data?.description ?? "";
 }
+// Contacts nominatifs (Edge Function contacts → treg.to, payant au résultat).
+export async function trouverContacts(body) {
+  const { data, error } = await supabase.functions.invoke("contacts", { body });
+  if (error) {
+    const detail = await error.context?.json?.().catch(() => null);
+    throw new Error(detail?.error || error.message);
+  }
+  return data;
+}
 export async function compterExclues() {
   const { count } = await supabase.from("offer_matches").select("offer_id", { count: "exact", head: true }).eq("status", "exclu");
   return count ?? 0;
