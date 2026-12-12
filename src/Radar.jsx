@@ -302,7 +302,7 @@ function ContactsTreg({ offerId }) {
               <li key={i} className="py-2 flex items-start gap-3 min-w-0">
                 <div className="min-w-0 flex-1">
                   <p className="m-0 text-[14px] font-medium break-words">{p.nom}</p>
-                  {p.poste && <p className="m-0 text-[12.5px] text-stone-500 break-words">{p.poste}</p>}
+                  {(p.poste || p.lieu) && <p className="m-0 text-[12.5px] text-stone-500 break-words">{[p.poste, p.lieu].filter(Boolean).join(" · ")}</p>}
                   {p.email
                     ? <p className="m-0 text-[13px] break-all"><a href={`mailto:${p.email}`} className="underline underline-offset-2">{p.email}</a>{p.verifie && <span className="text-stone-500"> · vérifié</span>}</p>
                     : p.email === "" && <p className="m-0 text-[12.5px] text-stone-500">Pas d'email trouvé</p>}
