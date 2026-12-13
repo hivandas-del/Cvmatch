@@ -11,6 +11,7 @@ import Radar from "./Radar";
 import Refonte from "./Refonte";
 import Profil from "./Profil";
 import Direct from "./Direct";
+import DetailCandidature from "./DetailCandidature";
 import { ChampMotDePasse, messageErreur } from "./Compte";
 import { tonScore, initiales } from "./ui";
 import { comprendre } from "./assistant";
@@ -350,6 +351,7 @@ function Dashboard({ userId, email }) {
   const [copie, setCopie] = useState("");
 
   const [candidatures, setCandidatures] = useState([]);
+  const [detail, setDetail] = useState(null); // candidature ouverte en détail dans le Suivi
   const [direct, setDirect] = useState(null); // candidature suivie en direct (« Postuler pour moi »)
   const [assistant, setAssistant] = useState(false);
   const [commande, setCommande] = useState(null); // dernière demande comprise, appliquée par l'onglet Offres
@@ -533,6 +535,9 @@ function Dashboard({ userId, email }) {
     setCandidatures((l) => l.map((x) => (x.id === id ? { ...x, [k]: v } : x)));
     try { await majCandidature(id, { [k]: v }); } catch { setErr("Sauvegarde impossible."); }
   }
+  // Clic sur une ligne du Suivi = détail, sauf sur un champ ou un bouton (ils restent modifiables sur place).
+  const ouvrirDetail = (e, id) => { if (!e.target.closest("input, select, button, a")) setDetail(id); };
+  const ligneDetail = detail && candidatures.find((x) => x.id === detail);
   async function supprimer(id) {
     setCandidatures((l) => l.filter((x) => x.id !== id));
     try { await supprimerCandidature(id); } catch { setErr("Suppression impossible."); }
@@ -746,7 +751,7 @@ function Dashboard({ userId, email }) {
                 {filtrees.map((c) => {
                   const t = tonScore(c.score);
                   return (
-                    <li key={c.id} className="carte p-4 flex flex-col gap-3">
+                    <li key={c.id} onClick={(e) => ouvrirDetail(e, c.id)} className="carte p-4 flex flex-col gap-3 cursor-pointer">
                       <div className="flex items-start gap-3">
                         {c.score != null
                           ? <span className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center text-base font-bold tabular-nums" style={{ background: t.bg, color: t.fg }}>{c.score}</span>
@@ -782,7 +787,7 @@ function Dashboard({ userId, email }) {
                     {filtrees.map((c) => {
                       const t = tonScore(c.score);
                       return (
-                        <tr key={c.id} className="border-t border-stone-100">
+                        <tr key={c.id} onClick={(e) => ouvrirDetail(e, c.id)} className="border-t border-stone-100 cursor-pointer hover:bg-stone-50">
                           <td className="px-4 py-2.5"><input aria-label="Entreprise" value={c.entreprise} onChange={(e) => maj(c.id, "entreprise", e.target.value)} className="w-full bg-transparent outline-none font-semibold" /></td>
                           <td className="px-3 py-2.5"><input aria-label="Poste" value={c.poste} onChange={(e) => maj(c.id, "poste", e.target.value)} className="w-full bg-transparent outline-none text-stone-700" />
                             {c.adaptation_id && <button onClick={() => setDirect(c.id)} className="text-[12px] font-semibold underline underline-offset-2 text-stone-500 hover:text-ink">Postuler pour moi · voir en direct</button>}</td>
@@ -804,6 +809,9 @@ function Dashboard({ userId, email }) {
         )}
       </main>
 
+      {ligneDetail && <DetailCandidature key={ligneDetail.id} c={ligneDetail} onFermer={() => setDetail(null)}
+        onDirect={() => { setDetail(null); setDirect(ligneDetail.id); }}
+        onVoirCV={(a) => { setAdaptations((l) => (l.some((x) => x.id === a.id) ? l : [a, ...l])); setCourante(a.id); setDetail(null); aller("refonte"); }} />}
       {direct && <Direct id={direct} onFermer={() => setDirect(null)} onMaj={majDirect} />}
 
       {assistant && <Assistant messages={bulles} onEnvoyer={demander} onFermer={() => setAssistant(false)} />}

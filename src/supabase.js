@@ -63,6 +63,14 @@ export async function chargerOffres() {
   }
   return out;
 }
+// Détail d'une candidature du Suivi : l'offre reliée (annonce entière) + la note IA.
+export async function chargerOffreSuivi(offerId) {
+  const { data, error } = await supabase.from("offer_matches")
+    .select(`score, score_cv_adapte, verdict, reasons, job_offers(${CHAMPS_OFFRE}, description)`)
+    .eq("offer_id", offerId).maybeSingle();
+  if (error) throw error;
+  return data;
+}
 export async function chargerDescription(offerId) {
   const { data, error } = await supabase.from("job_offers").select("description").eq("id", offerId).maybeSingle();
   if (error) throw error;
