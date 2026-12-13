@@ -17,7 +17,6 @@ import { comprendre } from "./assistant";
 
 const STATUTS = ["À postuler", "Envoyée", "Relancée", "Entretien", "Refusée", "Offre"];
 const CONTRATS = ["CDI", "VIE", "Graduate Program", "Stage", "Alternance", "CDD"];
-const CANAUX = ["—", "LinkedIn", "Mail"];
 const statutColor = {
   "À postuler": "bg-stone-100 text-stone-700", Envoyée: "bg-blue-50 text-blue-800",
   Relancée: "bg-amber-50 text-amber-800", Entretien: "bg-violet-50 text-violet-800",
@@ -506,7 +505,7 @@ function Dashboard({ userId, email }) {
     const o = r.job_offers ?? {};
     return inserer({
       entreprise: o.company || "—", poste: o.title || "—", contrat: contratDe(o.contract),
-      canal: "—", contact: "", statut, score: r.score ?? null, source: "radar", ...extra,
+      canal: o.source || "—", contact: "", statut, score: r.score ?? null, source: "radar", ...extra,
     });
   };
   // « Postuler pour moi » : CV adapté (réutilisé s'il existe) + ligne « À postuler » reliée à l'offre et au CV.
@@ -755,6 +754,10 @@ function Dashboard({ userId, email }) {
                         <div className="min-w-0 flex-1">
                           <input aria-label="Entreprise" value={c.entreprise} onChange={(e) => maj(c.id, "entreprise", e.target.value)} className="w-full bg-transparent outline-none text-[15px] font-semibold" />
                           <input aria-label="Poste" value={c.poste} onChange={(e) => maj(c.id, "poste", e.target.value)} className="w-full bg-transparent outline-none text-sm text-stone-600" />
+                          <div className="flex gap-2 text-[13px] text-stone-500">
+                            <input aria-label="Canal (site où tu as postulé)" value={c.canal === "—" ? "" : c.canal || ""} onChange={(e) => maj(c.id, "canal", e.target.value || "—")} placeholder="Site…" className="min-w-0 flex-1 bg-transparent outline-none" />
+                            <input aria-label="Contact" value={c.contact || ""} onChange={(e) => maj(c.id, "contact", e.target.value)} placeholder="Contact…" className="min-w-0 flex-1 bg-transparent outline-none" />
+                          </div>
                         </div>
                         <button onClick={() => supprimer(c.id)} aria-label="Supprimer" className="w-8 h-8 shrink-0 rounded-lg text-stone-400 hover:text-red-700 hover:bg-red-50">✕</button>
                       </div>
@@ -785,8 +788,8 @@ function Dashboard({ userId, email }) {
                             {c.adaptation_id && <button onClick={() => setDirect(c.id)} className="text-[12px] font-semibold underline underline-offset-2 text-stone-500 hover:text-ink">Postuler pour moi · voir en direct</button>}</td>
                           <td className="px-3 py-2.5"><select aria-label="Contrat" value={c.contrat} onChange={(e) => maj(c.id, "contrat", e.target.value)} className="bg-transparent outline-none text-[13px] cursor-pointer">{CONTRATS.map((x) => <option key={x}>{x}</option>)}</select></td>
                           <td className="px-3 py-2.5"><input aria-label="Date" type="date" value={c.date_candidature} onChange={(e) => maj(c.id, "date_candidature", e.target.value)} className="bg-transparent outline-none text-stone-600 text-[13px]" /></td>
-                          <td className="px-3 py-2.5"><select aria-label="Canal" value={c.canal} onChange={(e) => maj(c.id, "canal", e.target.value)} className="bg-transparent outline-none text-[13px] cursor-pointer">{CANAUX.map((x) => <option key={x}>{x}</option>)}</select></td>
-                          <td className="px-3 py-2.5"><input aria-label="Contact" value={c.contact || ""} onChange={(e) => maj(c.id, "contact", e.target.value)} placeholder="—" className="w-24 bg-transparent outline-none text-stone-700" /></td>
+                          <td className="px-3 py-2.5"><input aria-label="Canal (site où tu as postulé)" value={c.canal === "—" ? "" : c.canal || ""} onChange={(e) => maj(c.id, "canal", e.target.value || "—")} placeholder="Site…" title={c.canal} className="w-36 bg-transparent outline-none text-[13px] text-stone-700" /></td>
+                          <td className="px-3 py-2.5"><input aria-label="Contact" value={c.contact || ""} onChange={(e) => maj(c.id, "contact", e.target.value)} placeholder="Nom…" title={c.contact || ""} className="w-36 bg-transparent outline-none text-[13px] text-stone-700" /></td>
                           <td className="px-3 py-2.5"><select aria-label="Statut" value={c.statut} onChange={(e) => maj(c.id, "statut", e.target.value)} className={`text-[12.5px] font-semibold px-2.5 py-1 rounded-full border-0 outline-none cursor-pointer ${statutColor[c.statut]}`}>{STATUTS.map((s) => <option key={s} value={s}>{s}</option>)}</select></td>
                           <td className="px-3 py-2.5">{c.score != null ? <span className="puce font-bold tabular-nums" style={{ background: t.bg, color: t.fg }}>{c.score}</span> : <span className="text-stone-400">—</span>}</td>
                           <td className="px-3 py-2.5 text-right"><button onClick={() => supprimer(c.id)} aria-label="Supprimer la ligne" className="w-8 h-8 rounded-lg text-stone-400 hover:text-red-700 hover:bg-red-50">✕</button></td>
