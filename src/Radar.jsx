@@ -3,6 +3,7 @@ import {
   chargerOffres, chargerDescription, trouverContacts, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
 } from "./supabase";
 import { tonScore, LEGENDE } from "./ui";
+import { classer, nomsAnnonce } from "./contacts";
 
 // ---------- utilitaires ----------
 const PISTES = [["all", "Tout"], ["A", "CDI Île-de-France"], ["B", "International"], ["VIE", "VIE"]];
@@ -259,7 +260,7 @@ function OffreCard({ r, onOuvrir, onLike, onPostule, onPourMoi, onDirect, onIgno
 
 // Noms + emails des RH et managers via treg.to (payant au résultat) : seulement au clic, puis gardés pour ne pas repayer.
 // ponytail: gardés dans ce navigateur seulement ; une colonne en base si tu t'en sers sur plusieurs appareils.
-function ContactsTreg({ offerId }) {
+function ContactsTreg({ offerId, offre }) {
   const cle = `cvmatch.contacts.${offerId}`;
   const [res, setRes] = useState(() => { try { return JSON.parse(localStorage.getItem(cle)); } catch { return null; } });
   const [charge, setCharge] = useState(null); // "liste" ou "rh0", "managers2"…
@@ -294,29 +295,46 @@ function ContactsTreg({ offerId }) {
         {" · "}<button type="button" onClick={chercher} disabled={!!charge} className="underline underline-offset-2">{charge === "liste" ? "recherche…" : "relancer"}</button>
       </p>
       {vide && res.domaine && <p className="m-0 text-[13.5px] text-stone-600">Personne trouvée : passe par les recherches LinkedIn ci-dessous.</p>}
-      {groupes.map(([g, titre]) => res[g]?.length > 0 && (
-        <div key={g} className="flex flex-col gap-1.5">
-          <p className="m-0 text-[12.5px] font-semibold text-stone-600">{titre}</p>
-          <ul className="m-0 p-0 list-none flex flex-col divide-y divide-stone-100">
-            {res[g].map((p, i) => (
-              <li key={i} className="py-2 flex items-start gap-3 min-w-0">
-                <div className="min-w-0 flex-1">
-                  <p className="m-0 text-[14px] font-medium break-words">{p.nom}</p>
-                  {(p.poste || p.lieu) && <p className="m-0 text-[12.5px] text-stone-500 break-words">{[p.poste, p.lieu].filter(Boolean).join(" · ")}</p>}
-                  {p.email
-                    ? <p className="m-0 text-[13px] break-all"><a href={`mailto:${p.email}`} className="underline underline-offset-2">{p.email}</a>{p.verifie && <span className="text-stone-500"> · vérifié</span>}</p>
-                    : p.email === "" && <p className="m-0 text-[12.5px] text-stone-500">Pas d'email trouvé</p>}
-                </div>
-                {p.linkedin && <a href={p.linkedin} target="_blank" rel="noreferrer" className="btn-gris btn-sm shrink-0" aria-label={`LinkedIn de ${p.nom}`}>in ↗</a>}
-                {p.email == null && (
-                  <button type="button" onClick={() => email(g, i)} disabled={!!charge} className="btn-gris btn-sm shrink-0">
-                    {charge === g + i ? "…" : "Email"}</button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+      {groupes.map(([g, titre]) => {
+        if (!res[g]?.length) return null;
+        const [top, ...autres] = classer(res[g], offre, g);
+        const pourquoi = top.raisons.filter((x) => !x.startsWith("citée")).join(", ") || (top.exact ? "" : "pas d'indice plus précis, premier trouvé");
+        // p.i = place d'origine dans res[g] (le tri change l'ordre, l'email s'enregistre à la bonne ligne).
+        const ligne = (p) => (
+          <li key={p.i} className="py-2 flex items-start gap-3 min-w-0">
+            <div className="min-w-0 flex-1">
+              <p className="m-0 text-[14px] font-medium break-words">{p.nom}</p>
+              {(p.poste || p.lieu) && <p className="m-0 text-[12.5px] text-stone-500 break-words">{[p.poste, p.lieu].filter(Boolean).join(" · ")}</p>}
+              {p.email
+                ? <p className="m-0 text-[13px] break-all"><a href={`mailto:${p.email}`} className="underline underline-offset-2">{p.email}</a>{p.verifie && <span className="text-stone-500"> · vérifié</span>}</p>
+                : p.email === "" && <p className="m-0 text-[12.5px] text-stone-500">Pas d'email trouvé</p>}
+            </div>
+            {p.linkedin && <a href={p.linkedin} target="_blank" rel="noreferrer" className="btn-gris btn-sm shrink-0" aria-label={`LinkedIn de ${p.nom}`}>in ↗</a>}
+            {p.email == null && (
+              <button type="button" onClick={() => email(g, p.i)} disabled={!!charge} className="btn-gris btn-sm shrink-0">
+                {charge === g + p.i ? "…" : "Email"}</button>
+            )}
+          </li>
+        );
+        return (
+          <div key={g} className="flex flex-col gap-1.5">
+            <p className="m-0 text-[12.5px] font-semibold text-stone-600">{titre}</p>
+            <div className="rounded-xl border border-stone-200 px-3">
+              <p className="m-0 pt-2.5 text-[12px] font-semibold text-ink">
+                {top.exact ? "La bonne personne (citée dans l'annonce)" : "Le plus probable"}
+                {pourquoi && <span className="font-normal text-stone-500">{" · "}{pourquoi}</span>}
+              </p>
+              <ul className="m-0 p-0 list-none">{ligne(top)}</ul>
+            </div>
+            {autres.length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-[12.5px] text-stone-500">{autres.length} autre{autres.length > 1 ? "s" : ""}</summary>
+                <ul className="m-0 p-0 list-none flex flex-col divide-y divide-stone-100">{autres.map(ligne)}</ul>
+              </details>
+            )}
+          </div>
+        );
+      })}
       {err && <p className="m-0 text-[13px] text-red-700">{err}</p>}
     </div>
   );
@@ -327,6 +345,7 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
   const o = r.job_offers ?? {};
   const raisons = Array.isArray(r.reasons) ? r.reasons : [];
   const emails = emailsDe(o.description);
+  const noms = nomsAnnonce(o.description);
   const ent = o.company ? `"${o.company}"` : "";
   useEffect(() => {
     const k = (e) => e.key === "Escape" && onFermer();
@@ -365,7 +384,16 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
 
           <section className="flex flex-col gap-2.5">
             <h3 className="m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500">Contacts</h3>
-            {o.company && <ContactsTreg key={r.offer_id} offerId={r.offer_id} />}
+            {noms.length > 0 && (
+              <p className="m-0 text-[13.5px] text-stone-700">Nommé dans l'annonce : {noms.map((n, i) => (
+                <span key={n}>{i > 0 && ", "}<a href={rechLinkedIn(`${n} ${o.company ?? ""}`)} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">{n} ↗</a></span>))}
+              </p>
+            )}
+            <a href={/linkedin/i.test(o.source ?? "") && o.url ? o.url : `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent([o.title, o.company].filter(Boolean).join(" "))}`}
+              target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">
+              Qui a publié l'offre sur LinkedIn <span aria-hidden="true">↗</span></a>
+            <p className="m-0 -mt-1 text-[12.5px] text-stone-500">Sur l'offre LinkedIn, le bloc « équipe de recrutement » montre la personne qui gère le poste (quand l'entreprise l'affiche).</p>
+            {o.company && <ContactsTreg key={r.offer_id} offerId={r.offer_id} offre={o} />}
             {o.company ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <a href={rechLinkedIn(`${ent} AND (recruteur OR recruiter OR "talent acquisition" OR RH OR HR)`)} target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">
