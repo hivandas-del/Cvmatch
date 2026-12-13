@@ -93,7 +93,7 @@ Deno.serve(async (req) => {
         return true;
       });
     };
-    const [rh, managers] = await Promise.all([chercher(["recruiter", "talent acquisition"]), chercher(["head of data"])]);
+    const [rh, managers] = await Promise.all([chercher(["recruiter", "talent acquisition", "tech recruiter"]), chercher(["head of data"])]);
     return json({ domaine, entreprise: ent.name ?? entreprise, rh, managers, ...(body.debug ? { brut } : {}) });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 502);
