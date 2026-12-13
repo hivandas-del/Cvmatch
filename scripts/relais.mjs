@@ -38,7 +38,15 @@ const notif = (topic, title, message, click) => topic && fetch("https://ntfy.sh/
 
 const propre = (s) => String(s || "").replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 
-function consigne(c, pdf, lettre) {
+function consigne(c, pdf, lettre, reprise) {
+  const ouvrir = reprise?.page
+    ? `REPRISE : au dernier essai tu t'es arrêté sur ce formulaire et Hivan vient de faire ce qui bloquait DANS CET ONGLET
+   (onglet ${reprise.onglet ?? "?"}, page ${reprise.page}). Appelle tabs_context_mcp et reprends l'onglet ouvert sur cette page
+   (même id ou même adresse). Ne rouvre PAS le lien de l'offre, ne recharge pas, ne navigue pas ailleurs : tu perdrais ce
+   qu'Hivan a rempli. Relis le formulaire (read_page), garde tout ce qui est déjà rempli (surtout ses réponses), complète
+   seulement ce qui manque, puis envoie. Seulement si aucun onglet ne correspond : ouvre un nouvel onglet directement sur
+   ${reprise.page}.`
+    : "Ouvre un nouvel onglet sur le lien.";
   const contact = (c.contact || []).map((x) => (typeof x === "string" ? x : `${x.texte} : ${x.url}`)).join("\n");
   return `Tu postules à la place d'Hivan à UNE offre. Il a cliqué sur « Postuler pour moi » dans CVMatch : c'est son accord
 pour remplir ET envoyer cette candidature-là, et seulement celle-là. Économise les tokens : pas de capture d'écran
@@ -56,7 +64,7 @@ RÉPONSES TYPES D'HIVAN (formulaires) :
 ${c.reponses || "(aucune)"}
 
 1. Charge en un appel : ToolSearch "select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__find,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__form_input,mcp__claude-in-chrome__computer,mcp__claude-in-chrome__file_upload,mcp__claude-in-chrome__get_page_text".
-   Ouvre un nouvel onglet sur le lien.
+   ${ouvrir}
 2. Va jusqu'au formulaire : depuis un agrégateur (Jobijoba, Adzuna…), suis « Postuler » / « Voir l'offre » jusqu'au site
    de l'employeur ou de son ATS. Le domaine final doit être celui de l'entreprise, d'un ATS connu (greenhouse, lever,
    ashbyhq, smartrecruiters, myworkdayjobs, teamtailor, workable, recruitee, successfactors, taleo, icims…) ou d'un job
@@ -69,7 +77,10 @@ ${c.reponses || "(aucune)"}
    n'est ni dans ses réponses types ni dans son CV (salaire, date, visa…) : n'invente jamais. Ne valide pas une connexion
    pré-remplie par Chrome.
 5. Remplis : identité et coordonnées ci-dessus ; CV = file_upload du PDF sur le champ fichier trouvé par find (ne clique
-   pas le bouton de fichier) ; questions libres = 2 à 4 phrases tirées du CV, langue de l'annonce, rien d'inventé.
+   pas le bouton de fichier). Si un CV est DÉJÀ joint (ancien CV gardé par le site : Welcome to the Jungle, HelloWork,
+   LinkedIn…), supprime-le d'abord (croix, poubelle, « Supprimer », « Remplacer ») puis joins le PDF ci-dessus : le seul
+   CV joint doit être celui-là (vérifie le nom du fichier affiché). Même règle pour une ancienne lettre en fichier.
+   Questions libres = 2 à 4 phrases tirées du CV, langue de l'annonce, rien d'inventé.
    Lettre de motivation : seulement si le formulaire en demande une. Champ texte : ${c.lettre
      ? "colle la LETTRE DE CV MATCH ci-dessous telle quelle"
      : `écris-en une (300 à 400 mots, langue de l'annonce, « Madame, Monsieur, », accroche sur le poste et l'entreprise, profil, 3 réalisations chiffrées du CV reliées aux missions, disponibilité dès ${new Date().toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}, demande d'entretien, formule de politesse complète, signée ${c.nom})`}.
@@ -89,7 +100,7 @@ Hivan suit en direct dans CVMatch : à chaque grande étape (formulaire trouvé,
 d'envoyer, ou ce qui bloque), écris une ligne seule « ETAPE: <phrase courte, tutoiement> », ex. « ETAPE: Je remplis ton identité ».
 
 Ta DERNIÈRE ligne de réponse, seule, exactement sous cette forme :
-RESULTAT {"issue":"envoyee", "fermee" ou "bloquee","site":"domaine du formulaire","raison":"courte, en français : ce qu'Hivan doit faire si bloquée"}`;
+RESULTAT {"issue":"envoyee", "fermee" ou "bloquee","site":"domaine du formulaire","raison":"courte, en français : ce qu'Hivan doit faire si bloquée","onglet":id de l'onglet du formulaire (nombre),"page":"adresse complète de la page du formulaire"}`;
 }
 
 // Ce qu'Hivan voit en direct dans CVMatch (candidatures.relais) : une étape par changement.
@@ -163,12 +174,14 @@ async function postuler(c) {
     } catch (err) { log(`  PDF de la lettre impossible (${err.message.slice(0, 200)})`); lettre = ""; }
   }
 
-  etape("J'ouvre l'offre dans Chrome");
-  const r = await lancerClaude(consigne(c, pdf, lettre), etape);
+  etape(e.reprise ? "Je reprends l'onglet resté ouvert" : "J'ouvre l'offre dans Chrome");
+  const r = await lancerClaude(consigne(c, pdf, lettre, e.reprise), etape);
   const m = r.resultat.match(/RESULTAT\s*(\{.*\})\s*$/m);
   let res = { issue: "bloquee", raison: r.erreur ? `Claude n'a pas pu finir (${r.erreur})` : "Claude s'est arrêté sans dire où il en était." };
   try { if (m) res = JSON.parse(m[1]); } catch {}
   log(`  ${res.issue} · ${res.site || "?"} · ${res.raison || ""}`);
+  // Bloquée : on retient l'onglet et la page du formulaire pour que le réessai reprenne là où Hivan a agi.
+  e.reprise = res.issue === "bloquee" && res.page ? { onglet: res.onglet, page: res.page } : undefined; garder();
   if (!m) log(`  sortie : ${(r.resultat || r.brut).slice(-600).replace(/\s+/g, " ")}`);
   const dernier = res.issue === "bloquee" && e.essais >= ESSAIS_MAX;
   Object.assign(direct, { issue: dernier ? "abandon" : res.issue, raison: res.raison || "", site: res.site || "" });
@@ -195,7 +208,7 @@ async function passage() {
     const e = etat[c.candidature_id];
     if (c.cv_statut !== "pret") continue;
     // « C'est fait, réessaie » dans CVMatch : on repart tout de suite, même après 3 essais.
-    if (c.relais?.relancer) etat[c.candidature_id] = { essais: 0 };
+    if (c.relais?.relancer) etat[c.candidature_id] = { essais: 0, reprise: e?.reprise };
     else if (e?.fin || (e && Date.now() - e.dernier < ATTENTE_MIN * 60e3)) continue;
     await postuler(c);
   }
