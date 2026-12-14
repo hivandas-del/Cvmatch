@@ -918,14 +918,21 @@ async function collectCareerSite(site: Site, push: (o: Offer) => void) {
 type Task = [string, (push: (o: Offer) => void) => Promise<void>, string | null];
 // Les sites carrières sont répartis en lots (un lot = une exécution séparée de la fonction),
 // sinon une seule exécution dépasse la mémoire / le CPU alloués quand il y a beaucoup de sites.
-const SITES_PAR_LOT = 6; // les sites lus page par page coûtent ~0,5 s de CPU chacun (limite : 2 s par exécution)
-async function nbLots(db: SupabaseClient) {
-  const { count } = await db.from("career_sites").select("id", { count: "exact", head: true }).eq("enabled", true);
-  return Math.max(1, Math.ceil((count ?? 0) / SITES_PAR_LOT));
+const SITES_PAR_LOT = 6;
+// Un site lu page par page (« pages ») coûte jusqu'à 1 s de CPU sur les 2 s d'une exécution : il a un lot à lui seul,
+// sinon il fait couper tout le lot et les autres sites avec. Les autres sont répartis en quinconce (gros sites Workday séparés).
+export function lotsDeSites<T extends { ats: string }>(sites: T[]): T[][] {
+  const legers = sites.filter((s) => s.ats !== "pages");
+  const n = Math.ceil(legers.length / SITES_PAR_LOT);
+  return [...Array.from({ length: n }, (_, k) => legers.filter((_, i) => i % n === k)), ...sites.filter((s) => s.ats === "pages").map((s) => [s])];
+}
+async function sitesActifs(db: SupabaseClient) {
+  const { data } = await db.from("career_sites").select("id, company, ats, config").eq("enabled", true).order("company");
+  return (data ?? []) as Site[];
 }
 // Lance chaque lot dans sa propre exécution (appel asynchrone via pg_net, secret relu dans Vault).
 async function lancerLots(db: SupabaseClient, uid: string | null = null) {
-  const lots = await nbLots(db);
+  const lots = lotsDeSites(await sitesActifs(db)).length;
   for (let i = 0; i < lots; i++) {
     await db.rpc("radar_call", { payload: { action: "collect", scope: "sites", part: i, parts: lots, ...(uid ? { score_user: uid } : {}) } });
   }
@@ -972,9 +979,8 @@ async function collect(db: SupabaseClient, scope: Scope = "all", part = 0, parts
     }
   }
   if (scope === "sites" || scope === "all") {
-    const { data: sites } = await db.from("career_sites").select("id, company, ats, config").eq("enabled", true).order("company");
-    // Répartition en quinconce : les gros sites (Workday) se retrouvent dans des lots différents.
-    const lot = ((sites ?? []) as Site[]).filter((_, i) => i % parts === part);
+    const sites = await sitesActifs(db);
+    const lot = parts > 1 ? lotsDeSites(sites)[part] ?? [] : sites;
     for (const s of lot) tasks.push([`Carrières · ${s.company}`, (p) => collectCareerSite(s, p), s.id]);
   }
 
