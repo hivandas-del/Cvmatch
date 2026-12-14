@@ -4,6 +4,7 @@ import {
 } from "./supabase";
 import { tonScore } from "./ui";
 import { classer, nomsAnnonce } from "./contacts";
+import { resumer } from "./resume";
 
 // ---------- utilitaires ----------
 const PISTES = [["all", "Tout"], ["A", "CDI Île-de-France"], ["B", "International"], ["VIE", "VIE"]];
@@ -205,7 +206,7 @@ function Pastille({ r, grande }) {
   );
 }
 
-function Puces({ r }) {
+function Puces({ r, court }) {
   const o = r.job_offers ?? {};
   const s = scoreOf(r);
   const t = tonScore(s);
@@ -219,8 +220,8 @@ function Puces({ r }) {
       <span className="text-[13px] font-semibold" style={{ color: t.fg }}>{s == null ? "Pas encore notée" : t.label}</span>
       {r.piste && <span className="puce bg-stone-100 font-medium">{pisteLabel[r.piste]}</span>}
       {o.contract && !(pisteLabel[r.piste] ?? "").startsWith(o.contract) && <span className="puce bg-stone-100">{o.contract}</span>}
-      {sal && <span className="puce bg-stone-100">{sal}</span>}
-      {o.remote && <span className="puce bg-stone-100">Remote</span>}
+      {!court && sal && <span className="puce bg-stone-100">{sal}</span>}
+      {!court && o.remote && <span className="puce bg-stone-100">Remote</span>}
     </div>
   );
 }
@@ -346,7 +347,8 @@ function ContactsTreg({ offerId, offre }) {
 }
 
 // ---------- fiche détail (clic sur une carte) ----------
-function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien, onPostule }) {
+// `annonceDabord` : ouverte depuis le Swipe, on vient lire l'annonce, les contacts passent après.
+function FicheOffre({ r, annonceDabord, onFermer, onLike, onPourMoi, onDirect, onLien, onPostule }) {
   const o = r.job_offers ?? {};
   const [vientDePostuler, setVientDePostuler] = useState(false); // il a ouvert l'annonce : a-t-il postulé lui-même ?
   const raisons = Array.isArray(r.reasons) ? r.reasons : [];
@@ -388,7 +390,7 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien, onPostul
             </section>
           )}
 
-          <section className="flex flex-col gap-2.5">
+          <section className={`flex flex-col gap-2.5 ${annonceDabord ? "order-last" : ""}`}>
             <h3 className="m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500">Contacts</h3>
             {noms.length > 0 && (
               <p className="m-0 text-[13.5px] text-stone-700">Nommé dans l'annonce : {noms.map((n, i) => (
@@ -449,12 +451,52 @@ const SEUIL_SWIPE = 110;
 const NOTE_SURE = 60; // en dessous (ou sans note), le swipe à droite demande confirmation : il envoie une vraie candidature
 const PILE = 4; // cartes visibles : celle du dessus + 3 derrière
 const BORD = 30; // px qui dépassent en haut de chaque carte de derrière (sa note et son titre)
-// Recto d'une carte de la pile. `complet` = avec le texte de l'annonce (inutile pour celles du fond, dont on ne voit que le bord).
+const TITRE_RUBRIQUE = "m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500";
+// L'essentiel de l'annonce, tiré du texte sans IA (resume.js). L'annonce entière est dans la fiche, au clic sur la carte.
+function ResumeOffre({ r }) {
+  const o = r.job_offers ?? {};
+  const x = useMemo(() => resumer(o), [o.description, o.remote]); // eslint-disable-line
+  const attend = o.description === undefined;
+  const faits = [["Salaire", salaire(o) ?? o.salary_text ?? x.salaire, "pas annoncé"], ["Télétravail", x.teletravail, "pas précisé"]];
+  return (<>
+    <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 text-[14px]">
+      {faits.map(([nom, v, vide]) => (
+        <div key={nom} className="flex gap-1.5 min-w-0">
+          <dt className="text-stone-500">{nom}</dt>
+          <dd className={`m-0 min-w-0 break-words ${v ? "font-semibold" : "text-stone-500"}`}>{v ?? (attend ? "…" : vide)}</dd>
+        </div>
+      ))}
+    </dl>
+    <section className="flex flex-col gap-1.5">
+      <h3 className={TITRE_RUBRIQUE}>Le poste</h3>
+      {x.poste ? <p className="m-0 text-[14px] leading-snug text-stone-700 break-words">{x.poste}</p>
+        : <p className="m-0 text-[13.5px] text-stone-500">{attend ? "Chargement de l'annonce…" : "Le site ne donne pas le détail du poste ici : ouvre l'annonce d'origine."}</p>}
+    </section>
+    {x.competences.length > 0 && (
+      <section className="flex flex-col gap-1.5">
+        <h3 className={TITRE_RUBRIQUE}>Compétences demandées</h3>
+        <div className="flex flex-wrap gap-1.5">{x.competences.slice(0, 12).map((c) => <span key={c} className="puce bg-stone-100">{c}</span>)}</div>
+      </section>
+    )}
+    {x.missions.length > 0 && (
+      <section className="flex flex-col gap-1.5">
+        <h3 className={TITRE_RUBRIQUE}>Les missions</h3>
+        {x.missions.map((m, i) => <p key={i} className="m-0 text-[13px] leading-snug text-stone-600 flex gap-2"><span aria-hidden="true" className="text-stone-400">→</span><span className="min-w-0 break-words">{m}</span></p>)}
+      </section>
+    )}
+    {r.verdict && (
+      <section className="flex flex-col gap-1.5">
+        <h3 className={TITRE_RUBRIQUE}>Pour toi</h3>
+        <p className="m-0 text-[14px] leading-relaxed text-stone-700">{r.verdict}</p>
+      </section>
+    )}
+  </>);
+}
+// Recto d'une carte de la pile. `complet` = avec le résumé (inutile pour celles du fond, dont on ne voit que le bord).
 function RectoSwipe({ r, complet, onLike, onOuvrir }) {
   const o = r.job_offers ?? {};
-  const raisons = Array.isArray(r.reasons) ? r.reasons : [];
   return (<>
-    <div className="p-5 pb-4 flex flex-col gap-3.5 border-b border-stone-100">
+    <div className="p-4 pb-3 sm:p-5 sm:pb-4 flex flex-col gap-3 border-b border-stone-100">
       <div className="flex gap-3.5">
         <Pastille r={r} />
         <div className="min-w-0 flex-1">
@@ -463,25 +505,12 @@ function RectoSwipe({ r, complet, onLike, onOuvrir }) {
         </div>
         <Coeur actif={r.liked} onClick={onLike} />
       </div>
-      <Puces r={r} />
+      <Puces r={r} court />
     </div>
     {complet && (
-      <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-5 flex flex-col gap-4">
-        {(r.verdict || raisons.length > 0) && (
-          <div className="flex flex-col gap-1.5">
-            {r.verdict && <p className="m-0 text-[14.5px] leading-relaxed text-stone-700">{r.verdict}</p>}
-            {raisons.slice(0, 4).map((x, i) => <p key={i} className="m-0 text-[13.5px] text-stone-600 flex gap-2"><span className="text-stone-400">→</span><span>{x}</span></p>)}
-          </div>
-        )}
-        <div className="flex flex-col gap-1.5">
-          <h3 className="m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500">L'annonce</h3>
-          {o.description === undefined
-            ? <p className="m-0 text-[13.5px] text-stone-500">Chargement de l'annonce…</p>
-            : o.description
-              ? <div className="text-[14px] leading-relaxed text-stone-700 whitespace-pre-line break-words">{o.description}</div>
-              : <p className="m-0 text-[13.5px] text-stone-500">Pas de texte récupéré pour cette annonce.</p>}
-        </div>
-        <button type="button" onClick={onOuvrir} className="btn-gris btn-sm shrink-0">Fiche complète, contacts et lien</button>
+      <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain px-4 py-3 sm:px-5 sm:py-4 flex flex-col gap-3 sm:gap-3.5">
+        <ResumeOffre r={r} />
+        <button type="button" onClick={(e) => { e.stopPropagation(); onOuvrir(); }} className="btn-gris btn-sm shrink-0">Lire l'annonce entière</button>
       </div>
     )}
   </>);
@@ -493,6 +522,7 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
   const [attente, setAttente] = useState(null); // dernière action, annulable 7 s
   const [aConfirmer, setAConfirmer] = useState(null); // offre peu ou pas notée : id de celle qui attend un « oui »
   const debut = useRef(null);
+  const aGlisse = useRef(false); // le navigateur envoie aussi un clic à la fin d'un glissé : il ne doit pas ouvrir l'annonce
   const attenteRef = useRef(null);
   const reste = liste.filter((x) => !passees.has(x.offer_id));
   const r = reste[0];
@@ -530,7 +560,8 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
   }
   useEffect(() => {
     const k = (e) => {
-      if (e.target.closest?.("input, textarea, select, [role=dialog]")) return;
+      // Annonce ouverte : les flèches ne doivent pas lancer une candidature sur la carte derrière.
+      if (e.target.closest?.("input, textarea, select") || document.querySelector("[role=dialog]")) return;
       if (e.key === "ArrowRight") partir(1);
       if (e.key === "ArrowLeft") partir(-1);
     };
@@ -539,12 +570,12 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
   });
 
   const glisse = debut.current?.pris;
-  const bas = (e) => { if (e.button === 0) debut.current = { x: e.clientX, pris: false }; };
+  const bas = (e) => { aGlisse.current = false; if (e.button === 0) debut.current = { x: e.clientX, pris: false }; };
   const bouge = (e) => {
     const d = debut.current;
     if (!d) return;
     const v = e.clientX - d.x;
-    if (!d.pris && Math.abs(v) > 10) { d.pris = true; e.currentTarget.setPointerCapture(e.pointerId); }
+    if (!d.pris && Math.abs(v) > 10) { d.pris = true; aGlisse.current = true; e.currentTarget.setPointerCapture(e.pointerId); }
     if (d.pris) setDx(v);
   };
   const lache = () => {
@@ -582,10 +613,10 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
           const op = x.job_offers ?? {};
           return (
             <article key={x.offer_id} {...(dessus
-              ? { onPointerDown: bas, onPointerMove: bouge, onPointerUp: lache, onPointerCancel: () => { debut.current = null; setDx(0); }, "aria-label": `${op.title} chez ${op.company || "entreprise non précisée"}` }
+              ? { onClick: () => { if (!aGlisse.current && sortie == null) onOuvrir(x); }, onPointerDown: bas, onPointerMove: bouge, onPointerUp: lache, onPointerCancel: () => { debut.current = null; setDx(0); }, "aria-label": `${op.title} chez ${op.company || "entreprise non précisée"}` }
               : { "aria-hidden": true, inert: "" })}
               style={{ zIndex: PILE - i, transform: dessus ? devant : derriere(i), transformOrigin: dessus ? "center" : "top", transition: glisse ? "none" : "transform .22s ease-out" }}
-              className={`absolute inset-0 carte border border-stone-200 flex flex-col overflow-hidden select-none motion-reduce:transition-none ${dessus ? "shadow-2xl shadow-black/15 touch-pan-y cursor-grab active:cursor-grabbing" : "shadow-lg shadow-black/10"}`}>
+              className={`absolute inset-0 carte border border-stone-200 flex flex-col overflow-hidden select-none motion-reduce:transition-none ${dessus ? "shadow-2xl shadow-black/15 touch-pan-y cursor-pointer active:cursor-grabbing" : "shadow-lg shadow-black/10"}`}>
               {dessus && (<>
                 <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, dx / SEUIL_SWIPE)) }}
                   className="pointer-events-none absolute z-10 top-6 left-5 -rotate-12 px-3 py-1.5 rounded-lg bg-ink text-white text-[15px] font-bold uppercase tracking-wider">Postuler</span>
@@ -624,7 +655,7 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
           className="h-14 px-6 rounded-full bg-ink text-white font-semibold shadow-sm hover:bg-stone-800 disabled:opacity-40">{r.status === "ajoute" ? "Dans ton suivi ✓" : "Postuler"}</button>
       </div>
       )}
-      <p className="m-0 text-[12.5px] text-stone-500 text-center">Glisse à droite pour postuler, à gauche si ce n'est pas pour toi · {reste.length} offre{reste.length > 1 ? "s" : ""}</p>
+      <p className="m-0 text-[12.5px] text-stone-500 text-center">Touche la carte pour lire l'annonce entière. Glisse à droite pour postuler, à gauche si ce n'est pas pour toi · {reste.length} offre{reste.length > 1 ? "s" : ""}</p>
       {toast}
     </div>
   );
@@ -1015,7 +1046,7 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
         </div>
       )}
 
-      {rFiche && <FicheOffre r={rFiche} {...actions(rFiche)} onFermer={() => setFiche(null)} />}
+      {rFiche && <FicheOffre r={rFiche} annonceDabord={mode === "swipe"} {...actions(rFiche)} onFermer={() => setFiche(null)} />}
 
       {voirSources && <Sources exclues={exclues} journal={journal} sites={sites} setSites={setSites} setMsg={setMsg} />}
 
