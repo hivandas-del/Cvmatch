@@ -1,6 +1,6 @@
 // Radar d'offres : collecte quotidienne multi-sources + scoring selon le brief et le CV.
 // Actions :
-//   - cron (en-tête x-radar-secret) : {action:"collect", scope:"apis"|"web"|"sites"|"all"} | {action:"score_all"}
+//   - cron (en-tête x-radar-secret) : {action:"collect", scope:"apis"|"web"|"sites"|"all"} | {action:"score_all"} | {action:"score_apres"}
 //                                     | {action:"test_web", source} (aperçu d'un job board, sans enregistrer)
 //                                     scope "sites" sans part → relance un appel par lot de 10 sites ({part, parts, score_user?})
 //   - utilisateur connecté (JWT)    : {action:"refresh"} (collecte API si > 3 h, job boards en arrière-plan, + scoring) | {action:"collect_sites"}
@@ -918,22 +918,38 @@ async function collectCareerSite(site: Site, push: (o: Offer) => void) {
 type Task = [string, (push: (o: Offer) => void) => Promise<void>, string | null];
 // Les sites carrières sont répartis en lots (un lot = une exécution séparée de la fonction),
 // sinon une seule exécution dépasse la mémoire / le CPU alloués quand il y a beaucoup de sites.
-const SITES_PAR_LOT = 6; // les sites lus page par page coûtent ~0,5 s de CPU chacun (limite : 2 s par exécution)
-async function nbLots(db: SupabaseClient) {
-  const { count } = await db.from("career_sites").select("id", { count: "exact", head: true }).eq("enabled", true);
-  return Math.max(1, Math.ceil((count ?? 0) / SITES_PAR_LOT));
+const SITES_PAR_LOT = 6;
+// Un site lu page par page (« pages ») coûte jusqu'à 1 s de CPU sur les 2 s d'une exécution : il a un lot à lui seul,
+// sinon il fait couper tout le lot et les autres sites avec. Les autres sont répartis en quinconce (gros sites Workday séparés).
+export function lotsDeSites<T extends { ats: string }>(sites: T[]): T[][] {
+  const legers = sites.filter((s) => s.ats !== "pages");
+  const n = Math.ceil(legers.length / SITES_PAR_LOT);
+  return [...Array.from({ length: n }, (_, k) => legers.filter((_, i) => i % n === k)), ...sites.filter((s) => s.ats === "pages").map((s) => [s])];
+}
+async function sitesActifs(db: SupabaseClient) {
+  const { data, error } = await db.from("career_sites").select("id, company, ats, config").eq("enabled", true).order("company");
+  if (error) throw new Error(`liste des sites carrières illisible : ${error.message}`); // sinon : scan vide mais annoncé réussi
+  return (data ?? []) as Site[];
 }
 // Lance chaque lot dans sa propre exécution (appel asynchrone via pg_net, secret relu dans Vault).
+// Chaque lot porte les identifiants de ses sites : un site ajouté ou mis en pause pendant le scan ne décale pas les autres.
 async function lancerLots(db: SupabaseClient, uid: string | null = null) {
-  const lots = await nbLots(db);
-  for (let i = 0; i < lots; i++) {
-    await db.rpc("radar_call", { payload: { action: "collect", scope: "sites", part: i, parts: lots, ...(uid ? { score_user: uid } : {}) } });
-  }
-  return lots;
+  const lots = lotsDeSites(await sitesActifs(db));
+  const appeler = async (payload: Record<string, unknown>) => {
+    const { error } = await db.rpc("radar_call", { payload });
+    if (error) throw new Error(`lancement du scan impossible : ${error.message}`);
+  };
+  for (const lot of lots) await appeler({ action: "collect", scope: "sites", ids: lot.map((s) => s.id) });
+  // Un seul tri pour l'utilisateur, une fois les lots finis (il relit des milliers d'offres : pas à chaque lot).
+  // ponytail: attente fixe ; un lot plus lent est trié par le cron « radar-score » suivant.
+  if (uid) await appeler({ action: "score_apres", score_user: uid, attente: lots.length ? ATTENTE_LOTS : 0 });
+  return lots.length;
 }
+const ATTENTE_LOTS = 40; // secondes (un scan complet de 104 sites prend ~20 s)
 
+// « all » = apis + web ; les sites carrières partent toujours en lots séparés (lancerLots), `ids` = les sites de ce lot.
 type Scope = "apis" | "web" | "sites" | "all";
-async function collect(db: SupabaseClient, scope: Scope = "all", part = 0, parts = 1) {
+async function collect(db: SupabaseClient, scope: Scope = "all", ids: string[] = []) {
   const { data: profiles } = await db.from("search_profiles").select("brief");
   const brief = profiles?.[0]?.brief ?? {};
   const pb = brief.piste_b ?? {};
@@ -971,11 +987,8 @@ async function collect(db: SupabaseClient, scope: Scope = "all", part = 0, parts
       for (const [name, fn] of Object.values(ETRANGER)) tasks.push([name, (p) => fn(p, qIntl.length ? qIntl : INTL_QUERIES), null]);
     }
   }
-  if (scope === "sites" || scope === "all") {
-    const { data: sites } = await db.from("career_sites").select("id, company, ats, config").eq("enabled", true).order("company");
-    // Répartition en quinconce : les gros sites (Workday) se retrouvent dans des lots différents.
-    const lot = ((sites ?? []) as Site[]).filter((_, i) => i % parts === part);
-    for (const s of lot) tasks.push([`Carrières · ${s.company}`, (p) => collectCareerSite(s, p), s.id]);
+  if (scope === "sites") {
+    for (const s of (await sitesActifs(db)).filter((x) => ids.includes(x.id))) tasks.push([`Carrières · ${s.company}`, (p) => collectCareerSite(s, p), s.id]);
   }
 
   const summary: Record<string, { fetched: number; error?: string }> = {};
@@ -1324,10 +1337,15 @@ Deno.serve(async (req) => {
     if (!ok) return json({ error: "secret invalide" }, 401);
     if (body.action === "collect") {
       const scope = body.scope ?? "all";
-      if (scope === "sites" && body.part == null) return json({ lots: await lancerLots(db) });
-      const out = await collect(db, scope, Number(body.part ?? 0), Number(body.parts ?? 1));
+      if (scope === "sites" && !Array.isArray(body.ids)) return json({ lots: await lancerLots(db) });
+      const lots = scope === "all" ? await lancerLots(db) : undefined;
+      const out = await collect(db, scope, body.ids);
       const score = body.score_user ? await scoreUser(db, String(body.score_user), 0) : null;
-      return json({ collect: out, ...(score ? { score } : {}) });
+      return json({ collect: out, lots, ...(score ? { score } : {}) });
+    }
+    if (body.action === "score_apres") {
+      await new Promise((ok) => setTimeout(ok, Math.min(Number(body.attente) || 0, 90) * 1000)); // attendre ne coûte pas de CPU
+      return json({ score: await scoreUser(db, String(body.score_user), 0) });
     }
     if (body.action === "test_web") {
       const fns: Record<string, (p: (o: Offer) => void, q: string[]) => Promise<void>> = {
@@ -1368,7 +1386,10 @@ Deno.serve(async (req) => {
     return json({ collect: collected, web, score: await scoreOuRetri(db, uid, 18) });
   }
   if (body.action === "collect_sites") {
-    // Scan en arrière-plan, lot par lot ; chaque lot trie ensuite les nouvelles offres pour cet utilisateur.
+    // Un scan = une trentaine d'exécutions, et Workday bloque (429) les scans rapprochés : un toutes les 10 min au plus.
+    const { data: dernier } = await db.from("collect_runs").select("started_at").like("source", "Carrières · %").order("started_at", { ascending: false }).limit(1);
+    if (dernier?.[0] && Date.now() - new Date(dernier[0].started_at).getTime() < 10 * 60000) return json({ error: "Les sites viennent d'être scannés : réessaie dans 10 minutes." }, 429);
+    // Scan en arrière-plan, lot par lot, puis un seul tri des nouvelles offres pour cet utilisateur.
     return json({ lots: await lancerLots(db, uid), sites: (await db.from("career_sites").select("id", { count: "exact", head: true }).eq("enabled", true)).count ?? 0 });
   }
   if (body.action === "score") return json({ score: await scoreOuRetri(db, uid) });
