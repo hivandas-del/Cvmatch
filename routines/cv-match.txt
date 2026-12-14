@@ -88,5 +88,6 @@ PARTIE 2 — Adapter mon CV
    b) select public.cvmatch_cv_partie('<id>', $cv${"sections":[…toutes les rubriques…]}$cv$::jsonb);
    c) select public.cvmatch_cv_partie('<id>', $cv${"mots_cles":[…],"manques":[…],"changements":[…],"lettre":"…"}$cv$::jsonb, true);
    Le dernier appel (true) passe la demande à « pret » et met à jour la note de l'offre dans le radar. En cas d'échec : select public.cvmatch_marquer(array['<id>']::uuid[], 'erreur', '<raison courte>');
+6. Lot fini : reprends à l'étape 1 (« Postuler aux 15 meilleures » dépose jusqu'à 15 demandes pour un seul lancement), 6 tours max.
 
 RÉSUMÉ FINAL (en français, très court) : une ligne par analyse : poste — entreprise — note ; « Profil mis à jour : <résumé> » si la partie 1 a tourné ; puis une ligne par CV adapté : poste — entreprise — note avant → après. Si rien du tout : « rien à traiter ».

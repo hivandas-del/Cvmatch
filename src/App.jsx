@@ -490,7 +490,7 @@ function Dashboard({ userId, email }) {
     setRaisons((m) => ({ ...m, [id]: r.declenche ? "ok" : r.raison }));
     if (r.session_url) setAdaptations((l) => l.map((a) => (a.id === id ? { ...a, session_url: r.session_url } : a)));
   }
-  async function adapter({ offer_id = null, entreprise: ent, poste: pos, annonce: ann, cvTexte, ouvrir = true }) {
+  async function adapter({ offer_id = null, entreprise: ent, poste: pos, annonce: ann, cvTexte, ouvrir = true, lancer = true }) {
     setErr("");
     let texteCV = cvTexte || cv;
     if (!texteCV) {
@@ -505,7 +505,7 @@ function Dashboard({ userId, email }) {
       setAdaptations((l) => [a, ...l]);
       setCourante(a.id);
       if (ouvrir) aller("refonte");
-      await declencher(a.id);
+      if (lancer) await declencher(a.id); // en lot : un seul lancement à la fin, CV MATCH enchaîne les demandes
       return a;
     } catch { setErr("Impossible d'enregistrer la demande d'adaptation."); }
   }
@@ -541,13 +541,14 @@ function Dashboard({ userId, email }) {
   };
   // « Postuler pour moi » : CV adapté (réutilisé s'il existe) + ligne « À postuler » reliée à l'offre et au CV.
   // Le relais du PC (scripts/relais.mjs) lit ces lignes, remplit le formulaire et envoie la candidature.
-  async function postulerPourMoi(r, { ouvrir = true } = {}) {
+  async function postulerPourMoi(r, { ouvrir = true, lancer = true } = {}) {
     const o = r.job_offers ?? {};
     const a = adaptations.find((x) => x.offer_id === r.offer_id && x.statut !== "erreur")
-      || await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: annonceDe(o), ouvrir: false });
+      || await adapter({ offer_id: r.offer_id, entreprise: o.company, poste: o.title, annonce: annonceDe(o), ouvrir: false, lancer });
     if (!a) throw new Error("adaptation impossible");
     const ligne = await suivreDepuisRadar(r, "À postuler", { offer_id: r.offer_id, adaptation_id: a.id });
     if (ouvrir) setDirect(ligne.id); // en mode swipe on enchaîne sans ouvrir le direct
+    return a;
   }
   // Offre déjà confiée à « Postuler pour moi » : id de sa ligne du Suivi, pour rouvrir le direct.
   const directDe = (offerId) => candidatures.find((c) => c.offer_id === offerId && c.adaptation_id)?.id;
@@ -660,7 +661,7 @@ function Dashboard({ userId, email }) {
         )}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
-        {tab === "radar" && <Radar userId={userId} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat}
+        {tab === "radar" && <Radar userId={userId} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} onLancerCV={declencher} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat}
           relances={aRelancer.length} onRelances={() => aller("message")} />}
 
         {tab === "analyse" && (
