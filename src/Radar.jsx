@@ -43,13 +43,21 @@ const API_SOURCES = ["France Travail", "Adzuna", "JSearch", "Business France VIE
 const NOM_COURT = { "Business France VIE": "Business France", "Welcome to the Jungle": "WTTJ", "Télétravail (Himalayas, Jobicy)": "Télétravail" };
 // Note affichée : celle du CV adapté si « Adapter mon CV » a tourné, sinon la note IA du CV de base.
 // Le pré-score (mots-clés) n'est JAMAIS une note : il sert seulement à choisir quelles offres l'IA lit en premier.
-const scoreOf = (r) => r.score_cv_adapte ?? (r.scored_by === "ia" ? r.score : null);
+export const scoreOf = (r) => r.score_cv_adapte ?? (r.scored_by === "ia" ? r.score : null);
 const cleScore = (r) => scoreOf(r) ?? -1;
 // Dernières données chargées : l'onglet se démonte à chaque changement d'onglet, on évite d'attendre 14 requêtes au retour.
 let memo = null;
 // Changements faits ici (statut, like, annonce lue) : réappliqués sur toute liste qui arrive ensuite, car elle a pu être lue
 // en base juste avant. ponytail: gardés jusqu'au rechargement de la page ; un changement fait entre-temps sur un autre appareil attend ça.
 const modifs = new Map();
+// Écritures d'une même offre à la file : sinon une ancienne peut finir après la nouvelle et l'écraser en base.
+const ecritures = new Map();
+const ecrire = (id, p) => {
+  const suite = (ecritures.get(id) ?? Promise.resolve()).catch(() => {}).then(() => majMatch(id, p));
+  ecritures.set(id, suite);
+  return suite;
+};
+let proprietaire = null; // compte à qui appartiennent memo et modifs
 const avecModifs = (l) => l.map((r) => (modifs.has(r.offer_id) ? { ...r, ...modifs.get(r.offer_id) } : r));
 function ilYa(d) {
   if (!d) return "";
@@ -560,8 +568,8 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
   }
   useEffect(() => {
     const k = (e) => {
-      // Annonce ouverte : les flèches ne doivent pas lancer une candidature sur la carte derrière.
-      if (e.target.closest?.("input, textarea, select") || document.querySelector("[role=dialog]")) return;
+      // Annonce ou confirmation ouverte : les flèches ne doivent pas agir sur la carte derrière.
+      if (e.target.closest?.("input, textarea, select") || document.querySelector("[role=dialog], [role=alertdialog]")) return;
       if (e.key === "ArrowRight") partir(1);
       if (e.key === "ArrowLeft") partir(-1);
     };
@@ -793,13 +801,13 @@ function Aujourdhui({ offres, relances, onOuvrir, onRelances }) {
 
 // ---------- onglet principal ----------
 const CLE_MODE = "cvmatch.mode";
-export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande, onResultat, relances, onRelances }) {
+export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, commande, onResultat, relances, onRelances }) {
   const [rows, setRows] = useState([]);
   const [exclues, setExclues] = useState(0);
   const [journal, setJournal] = useState([]);
   const [sites, setSites] = useState([]);
   const [charge, setCharge] = useState(true);
-  const [partiel, setPartiel] = useState(false); // seules les mieux notées sont là, le reste arrive
+  const [partiel, setPartiel] = useState(false); // "cours" = seules les mieux notées sont là, le reste arrive ; "echec" = le reste n'a pas pu être chargé
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [piste, setPiste] = useState("all");
@@ -817,18 +825,21 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
   const [enAttente, setEnAttente] = useState(null); // commande de l'assistant appliquée, en attente du résultat
 
   async function recharger() {
-    const [l, x, j, s] = await Promise.all([chargerOffres(), compterExclues(), chargerJournal(), chargerSites()]);
+    // Compteur, journal et sites sont secondaires : s'ils échouent, la liste des offres s'affiche quand même.
+    const [l, x = 0, j = [], s = []] = await Promise.all([chargerOffres(), ...[compterExclues(), chargerJournal(), chargerSites()].map((p) => p.catch(() => undefined))]);
     const o = avecModifs(l);
     setRows(o); setExclues(x); setJournal(j); setSites(s);
     memo = { o, x, j, s };
+    setPartiel(false);
   }
+  const chargerTout = () => recharger().catch((e) => { setMsg(e.message); if (!memo) setPartiel("echec"); }).finally(() => setCharge(false));
   useEffect(() => {
     // Retour sur l'onglet : on remontre tout de suite la dernière liste, puis on la rafraîchit en arrière-plan.
-    let fini = false;
+    if (proprietaire !== userId) { memo = null; modifs.clear(); proprietaire = userId; } // autre compte sur la même page
     if (memo) { setRows(avecModifs(memo.o)); setExclues(memo.x); setJournal(memo.j); setSites(memo.s); setCharge(false); }
     // Première ouverture : les mieux notées s'affichent dès qu'elles arrivent, sans attendre les milliers d'autres.
-    else chargerMeilleuresOffres().then((l) => { if (!fini && l.length) { setRows(avecModifs(l)); setPartiel(true); setCharge(false); } }).catch(() => {});
-    recharger().catch((e) => setMsg(e.message)).finally(() => { fini = true; setPartiel(false); setCharge(false); });
+    else chargerMeilleuresOffres().then((l) => { if (!memo && l.length) { setRows(avecModifs(l)); setPartiel((p) => p || "cours"); setCharge(false); } }).catch(() => {});
+    chargerTout();
   }, []);
   useEffect(() => { try { localStorage.setItem(CLE_FILTRES, JSON.stringify(f)); } catch { /* stockage indisponible */ } setNb(30); }, [f]);
   useEffect(() => { try { localStorage.setItem(CLE_MODE, mode); } catch { /* stockage indisponible */ } }, [mode]);
@@ -883,9 +894,19 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
   }
 
   const patch = (id, p) => { modifs.set(id, { ...modifs.get(id), ...p }); setRows((l) => l.map((r) => (r.offer_id === id ? { ...r, ...p } : r))); };
-  const statut = async (r, status) => { patch(r.offer_id, { status }); try { await majMatch(r.offer_id, { status }); } catch { /* optimiste */ } };
+  // Écriture ratée : on remet l'ancienne valeur, sauf si elle a encore changé depuis.
+  const changer = async (r, champ, v, rate) => {
+    patch(r.offer_id, { [champ]: v });
+    try { await ecrire(r.offer_id, { [champ]: v }); }
+    catch { if (modifs.get(r.offer_id)?.[champ] === v) patch(r.offer_id, { [champ]: r[champ] }); setMsg(rate); }
+  };
+  const statut = async (r, status) => {
+    // « ajoute » : la candidature existe déjà dans le Suivi, remettre « Postuler » ferait envoyer une deuxième candidature.
+    if (status === "ajoute") { patch(r.offer_id, { status }); try { await ecrire(r.offer_id, { status }); } catch { /* le Suivi fait foi */ } return; }
+    await changer(r, "status", status, "Changement non enregistré : réessaie.");
+  };
   const marquerVu = (r) => { if (r.status === "nouveau") statut(r, "vu"); };
-  const aimer = async (r) => { patch(r.offer_id, { liked: !r.liked }); try { await majMatch(r.offer_id, { liked: !r.liked }); } catch { patch(r.offer_id, { liked: r.liked }); setMsg("Like non enregistré."); } };
+  const aimer = (r) => changer(r, "liked", !r.liked, "Like non enregistré.");
   // La description n'est pas chargée avec la liste : on la récupère à l'ouverture de la fiche ou avant « Postuler ».
   async function avecDescription(r) {
     if (r.job_offers?.description !== undefined) return r;
@@ -947,7 +968,7 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
   }, [base, f, tri, secteurDe, idsMots]);
   const motsEnCours = f.mots?.length > 0 && !idsMots;
   useEffect(() => {
-    if (enAttente == null || charge || partiel || motsEnCours) return;
+    if (enAttente == null || charge || partiel === "cours" || motsEnCours) return;
     onResultat?.(enAttente, filtrees.length);
     setEnAttente(null);
   }, [enAttente, charge, partiel, motsEnCours, filtrees.length]); // eslint-disable-line
@@ -982,13 +1003,13 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
       <div className="flex flex-wrap items-end gap-x-5 gap-y-4 pt-2">
         <div className={`flex-1 ${mode === "swipe" ? "min-w-0 self-center" : "min-w-[260px]"}`}>
           <h1 className={`m-0 font-semibold tracking-[-0.04em] leading-[1.02] ${mode === "swipe" ? "text-[24px] sm:text-[32px]" : "text-[32px] sm:text-[48px]"}`}>
-            {mode === "swipe" && !charge && !partiel ? `${actives.length} à regarder` : partiel ? <>Tes mieux notées.<br className={mode === "swipe" ? "hidden" : ""} /> <span className="text-stone-500">Le reste arrive…</span></> : charge ? "Chargement des offres…" : <>
+            {mode === "swipe" && !charge && !partiel ? `${actives.length} à regarder` : partiel ? <>{rows.length ? "Tes mieux notées." : "Offres indisponibles."}<br className={mode === "swipe" ? "hidden" : ""} /> <span className="text-stone-500">{partiel === "cours" ? "Le reste arrive…" : rows.length ? "Liste incomplète." : "Réessaie dans un instant."}</span></> : charge ? "Chargement des offres…" : <>
               {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
               <span className="text-stone-500">{actives.length} à regarder.</span>
             </>}
           </h1>
           <p className={`mb-0 text-sm text-stone-600 ${mode === "swipe" ? "mt-1.5 hidden sm:block" : "mt-3"}`}>
-            {charge || partiel ? "Chargement" : derniere ? `Dernière collecte ${ilYa(derniere)}` : "Aucune collecte pour l'instant"}{" · "}
+            {partiel === "echec" ? <>Le chargement a échoué · <button type="button" onClick={() => { setPartiel("cours"); chargerTout(); }} className="font-semibold text-ink underline underline-offset-[3px]">Réessayer</button></> : charge || partiel ? "Chargement" : derniere ? `Dernière collecte ${ilYa(derniere)}` : "Aucune collecte pour l'instant"}{" · "}
             <button type="button" onClick={() => lancer("refresh")} disabled={!!busy} className="font-semibold text-ink underline underline-offset-[3px] disabled:no-underline disabled:text-stone-500">
               {busy === "refresh" ? "recherche en cours…" : busy ? "scan des sites…" : "Actualiser"}</button>
           </p>
@@ -1050,18 +1071,19 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
 
       {voirSources && <Sources exclues={exclues} journal={journal} sites={sites} setSites={setSites} setMsg={setMsg} />}
 
-      {mode === "liste" && !charge && vue === "a_voir" && !actifs && !q && !voirFiltres && <Aujourdhui offres={duJour} relances={relances} onOuvrir={ouvrir} onRelances={onRelances} />}
+      {/* Seulement avec la liste complète : une bonne offre de la semaine peut manquer dans les 100 premières. */}
+      {mode === "liste" && !charge && partiel !== "echec" && vue === "a_voir" && !actifs && !q && !voirFiltres && (partiel ? <div className="h-80 carte animate-pulse" aria-hidden="true" /> : <Aujourdhui offres={duJour} relances={relances} onOuvrir={ouvrir} onRelances={onRelances} />)}
 
       {/* Liste */}
-      {charge || motsEnCours || (partiel && !filtrees.length) ? (
+      {charge || motsEnCours || (partiel === "cours" && !filtrees.length) ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{[0, 1, 2].map((i) => <div key={i} className="h-60 carte animate-pulse" />)}</div>
       ) : mode === "swipe" && filtrees.length > 0 ? (
         <Swipe liste={filtrees} actions={actions} onIgnorer={(r) => statut(r, "ignore")} onCharger={avecDescription}
           onOuvrir={(r) => setFiche(r.offer_id)} />
       ) : filtrees.length === 0 ? (
         <div className="carte p-10 text-center">
-          <p className="m-0 text-[15px] font-semibold">{rows.length ? "Aucune offre avec ces filtres." : "Pas encore d'offres."}</p>
-          <p className="mt-1.5 mb-0 text-sm text-stone-600">{rows.length ? "Élargis la piste ou retire des filtres." : "Clique sur « Actualiser » ou attends la collecte de demain matin."}</p>
+          <p className="m-0 text-[15px] font-semibold">{rows.length ? "Aucune offre avec ces filtres." : partiel ? "Les offres n'ont pas pu être chargées." : "Pas encore d'offres."}</p>
+          <p className="mt-1.5 mb-0 text-sm text-stone-600">{rows.length ? "Élargis la piste ou retire des filtres." : partiel ? "Clique sur « Réessayer » en haut de la page." : "Clique sur « Actualiser » ou attends la collecte de demain matin."}</p>
         </div>
       ) : (
         <>

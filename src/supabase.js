@@ -54,7 +54,7 @@ export async function chargerOffres() {
       .from("offer_matches")
       .select(CHAMPS_MATCH, options)
       .neq("status", "exclu")
-      .order("created_at", { ascending: false })
+      .order("created_at") // les plus anciennes d'abord : une offre ajoutée pendant le chargement va à la fin et ne décale aucune page
       .order("offer_id") // un lot inséré d'un coup a le même created_at : sans ça, les pages se chevauchent
       .range(n * 1000, n * 1000 + 999);
     if (error) throw error;
@@ -63,16 +63,17 @@ export async function chargerOffres() {
   const premiere = await page(0, { count: "exact" });
   const reste = Math.max(0, Math.ceil((premiere.count ?? 0) / 1000) - 1);
   const suite = await Promise.all(Array.from({ length: reste }, (_, i) => page(i + 1)));
-  // Une offre ajoutée pendant le chargement décale les pages : on enlève les doublons.
-  return [...new Map([premiere, ...suite].flatMap((p) => p.data).map((r) => [r.offer_id, r])).values()];
+  return sansDoublons([premiere, ...suite].flatMap((p) => p.data));
 }
-// Les mieux notées d'abord : une seule petite requête, affichée en attendant la liste complète.
+const sansDoublons = (l) => [...new Map(l.map((r) => [r.offer_id, r])).values()];
+// Les mieux notées d'abord, affichées en attendant la liste complète. Deux petites requêtes, car la note affichée est celle
+// du CV adapté quand elle existe, sinon la note IA du CV de base (même règle que scoreOf dans Radar.jsx).
 export async function chargerMeilleuresOffres() {
-  const { data, error } = await supabase.from("offer_matches").select(CHAMPS_MATCH)
-    .in("status", ["nouveau", "vu"]).eq("scored_by", "ia")
-    .order("score", { ascending: false, nullsFirst: false }).order("offer_id").limit(100);
-  if (error) throw error;
-  return data;
+  const meilleures = (colonne) => supabase.from("offer_matches").select(CHAMPS_MATCH).in("status", ["nouveau", "vu"])
+    .not(colonne, "is", null).order(colonne, { ascending: false }).order("offer_id").limit(100);
+  const [base, adaptees] = await Promise.all([meilleures("score").eq("scored_by", "ia"), meilleures("score_cv_adapte")]);
+  if (base.error || adaptees.error) throw base.error || adaptees.error;
+  return sansDoublons([...base.data, ...adaptees.data]);
 }
 // Détail d'une candidature du Suivi : l'offre reliée (annonce entière) + la note IA.
 export async function chargerOffreSuivi(offerId) {

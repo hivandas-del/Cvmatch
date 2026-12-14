@@ -6,7 +6,7 @@ import {
   creerAnalyse, chargerAnalyses, chargerAnalyse, declencherAnalyse, relancerAnalyse, supprimerAnalyse,
 } from "./supabase";
 import { AttenteAnalyse, ErreurAnalyse, ListeAnalyses } from "./Analyse";
-import Radar from "./Radar";
+import Radar, { scoreOf } from "./Radar";
 import Refonte from "./Refonte";
 import Profil from "./Profil";
 import Direct from "./Direct";
@@ -536,7 +536,7 @@ function Dashboard({ userId, email }) {
     const o = r.job_offers ?? {};
     return inserer({
       entreprise: o.company || "—", poste: o.title || "—", contrat: contratDe(o.contract),
-      canal: o.source || "—", contact: "", statut, score: r.score ?? null, source: "radar", ...extra,
+      canal: o.source || "—", contact: "", statut, score: scoreOf(r), source: "radar", ...extra,
     });
   };
   // « Postuler pour moi » : CV adapté (réutilisé s'il existe) + ligne « À postuler » reliée à l'offre et au CV.
@@ -660,7 +660,7 @@ function Dashboard({ userId, email }) {
         )}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
-        {tab === "radar" && <Radar onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat}
+        {tab === "radar" && <Radar userId={userId} onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat}
           relances={aRelancer.length} onRelances={() => aller("message")} />}
 
         {tab === "analyse" && (
