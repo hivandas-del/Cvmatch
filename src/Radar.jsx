@@ -456,6 +456,7 @@ function FicheOffre({ r, annonceDabord, onFermer, onLike, onPourMoi, onDirect, o
 
 // ---------- mode swipe : une carte à la fois, à droite = Postuler, à gauche = Pas pour moi ----------
 const SEUIL_SWIPE = 110;
+const LOT = 15; // « Postuler aux 15 meilleures »
 const NOTE_SURE = 60; // en dessous (ou sans note), le swipe à droite demande confirmation : il envoie une vraie candidature
 const PILE = 3; // cartes visibles : celle du dessus + 2 derrière
 const BORD = 9; // px qui dépassent en bas de chaque carte de derrière
@@ -811,7 +812,7 @@ function Aujourdhui({ offres, relances, onOuvrir, onRelances }) {
 
 // ---------- onglet principal ----------
 const CLE_MODE = "cvmatch.mode";
-export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, commande, onResultat, relances, onRelances }) {
+export default function Radar({ userId, onSuivi, onPourMoi, onLancerCV, directDe, onDirect, commande, onResultat, relances, onRelances }) {
   const [rows, setRows] = useState([]);
   const [exclues, setExclues] = useState(0);
   const [journal, setJournal] = useState([]);
@@ -833,6 +834,7 @@ export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, 
   const [mode, setMode] = useState(() => localStorage.getItem(CLE_MODE) || "liste");
   const [idsMots, setIdsMots] = useState(null); // offres dont l'annonce contient les mots de l'assistant (null = en cours)
   const [enAttente, setEnAttente] = useState(null); // commande de l'assistant appliquée, en attente du résultat
+  const [enLot, setEnLot] = useState(false);
 
   async function recharger() {
     // Compteur, journal et sites sont secondaires : s'ils échouent, la liste des offres s'affiche quand même.
@@ -1002,6 +1004,29 @@ export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, 
   });
   const rFiche = fiche && rows.find((r) => r.offer_id === fiche);
 
+  // « Postuler aux 15 meilleures » : les mieux notées (60+) de la liste affichée, filtres compris, pas encore confiées au relais.
+  // Une seule tâche CV MATCH lancée à la fin : elle enchaîne les demandes par 3 (consigne, étape 6).
+  async function postulerEnLot() {
+    const top = filtrees.filter((r) => ["nouveau", "vu"].includes(r.status) && !directDe(r.offer_id) && (scoreOf(r) ?? 0) >= NOTE_SURE)
+      .sort((a, b) => cleScore(b) - cleScore(a)).slice(0, LOT);
+    if (!top.length) return setMsg(`Aucune offre notée ${NOTE_SURE}+ à envoyer dans cette liste.`);
+    const liste = top.map((r) => `${scoreOf(r)} · ${r.job_offers?.title} — ${r.job_offers?.company}`).join("\n");
+    if (!window.confirm(`Envoyer ${top.length} vraies candidatures ?\n\n${liste}`)) return;
+    setEnLot(true);
+    let n = 0, aLancer = null;
+    for (const r of top) {
+      setMsg(`Mise en file ${n + 1}/${top.length}…`);
+      try {
+        const a = await onPourMoi(await avecDescription(r), { ouvrir: false, lancer: false });
+        if (a.statut === "en_attente") aLancer = a.id;
+        await statut(r, "ajoute"); n++;
+      } catch { /* annonce ou CV manquant : on passe à la suivante */ }
+    }
+    if (aLancer) await onLancerCV(aLancer).catch(() => {});
+    setEnLot(false);
+    setMsg(`${n}/${top.length} candidatures en file : CV MATCH adapte les CV, puis le relais les envoie une à une (à suivre dans le Suivi).`);
+  }
+
   const actives = rows.filter((r) => ["nouveau", "vu"].includes(r.status));
   const nouvelles = rows.filter((r) => r.status === "nouveau").length;
   const parPiste = (p) => actives.filter((r) => p === "all" || r.piste === p).length;
@@ -1055,8 +1080,8 @@ export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, 
           {menu && (<>
             <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />
             <div role="menu" className="absolute right-0 top-12 w-64 carte p-2 shadow-lg z-40">
-              {[[voirSources ? "Fermer les sources" : "Sources et sites carrières", () => setVoirSources((v) => !v)], ["Chercher de nouvelles offres", () => lancer("refresh")], ["Scanner les sites carrières", () => lancer("collect_sites")]].map(([l, fn], i) => (
-                <button key={i} type="button" role="menuitem" disabled={i > 0 && !!busy} onClick={() => { setMenu(false); fn(); }}
+              {[[voirSources ? "Fermer les sources" : "Sources et sites carrières", () => setVoirSources((v) => !v)], ["Chercher de nouvelles offres", () => lancer("refresh")], ["Scanner les sites carrières", () => lancer("collect_sites")], [enLot ? "Mise en file en cours…" : `Postuler aux ${LOT} meilleures`, postulerEnLot]].map(([l, fn], i) => (
+                <button key={i} type="button" role="menuitem" disabled={i === 3 ? enLot || charge : i > 0 && !!busy} onClick={() => { setMenu(false); fn(); }}
                   className="w-full text-left px-3 h-11 rounded-xl text-sm font-semibold hover:bg-stone-100 disabled:opacity-40">{l}</button>
               ))}
             </div>
