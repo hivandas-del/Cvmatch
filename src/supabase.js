@@ -45,23 +45,34 @@ export async function supprimerCandidature(id) {
 
 // ---------- Radar d'offres ----------
 // Sans la description (lourde) : elle est chargée à la demande (détails, « Adapter mon CV »).
-// Pagination par 1 000 (plafond PostgREST) pour ne rater aucune offre à regarder.
+// Pagination par 1 000 (plafond PostgREST) pour ne rater aucune offre à regarder ; les pages partent en parallèle.
 const CHAMPS_OFFRE = "id, source, url, title, company, location, country, contract, remote, salary_min, salary_max, salary_currency, salary_text, posted_at";
+const CHAMPS_MATCH = `offer_id, piste, prescore, score, score_cv_adapte, verdict, reasons, scored_by, status, liked, created_at, job_offers(${CHAMPS_OFFRE})`;
 export async function chargerOffres() {
-  const out = [];
-  for (let page = 0; ; page++) {
-    const { data, error } = await supabase
+  const page = async (n, options) => {
+    const { data, error, count } = await supabase
       .from("offer_matches")
-      .select(`offer_id, piste, prescore, score, score_cv_adapte, verdict, reasons, scored_by, status, liked, created_at, job_offers(${CHAMPS_OFFRE})`)
+      .select(CHAMPS_MATCH, options)
       .neq("status", "exclu")
       .order("created_at", { ascending: false })
       .order("offer_id") // un lot inséré d'un coup a le même created_at : sans ça, les pages se chevauchent
-      .range(page * 1000, page * 1000 + 999);
+      .range(n * 1000, n * 1000 + 999);
     if (error) throw error;
-    out.push(...data);
-    if (data.length < 1000) break;
-  }
-  return out;
+    return { data, count };
+  };
+  const premiere = await page(0, { count: "exact" });
+  const reste = Math.max(0, Math.ceil((premiere.count ?? 0) / 1000) - 1);
+  const suite = await Promise.all(Array.from({ length: reste }, (_, i) => page(i + 1)));
+  // Une offre ajoutée pendant le chargement décale les pages : on enlève les doublons.
+  return [...new Map([premiere, ...suite].flatMap((p) => p.data).map((r) => [r.offer_id, r])).values()];
+}
+// Les mieux notées d'abord : une seule petite requête, affichée en attendant la liste complète.
+export async function chargerMeilleuresOffres() {
+  const { data, error } = await supabase.from("offer_matches").select(CHAMPS_MATCH)
+    .in("status", ["nouveau", "vu"]).eq("scored_by", "ia")
+    .order("score", { ascending: false, nullsFirst: false }).order("offer_id").limit(100);
+  if (error) throw error;
+  return data;
 }
 // Détail d'une candidature du Suivi : l'offre reliée (annonce entière) + la note IA.
 export async function chargerOffreSuivi(offerId) {

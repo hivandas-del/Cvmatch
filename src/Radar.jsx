@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  chargerOffres, chargerDescription, trouverContacts, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
+  chargerOffres, chargerMeilleuresOffres, chargerDescription, trouverContacts, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
 } from "./supabase";
 import { tonScore } from "./ui";
 import { classer, nomsAnnonce } from "./contacts";
@@ -46,6 +46,10 @@ const scoreOf = (r) => r.score_cv_adapte ?? (r.scored_by === "ia" ? r.score : nu
 const cleScore = (r) => scoreOf(r) ?? -1;
 // Dernières données chargées : l'onglet se démonte à chaque changement d'onglet, on évite d'attendre 14 requêtes au retour.
 let memo = null;
+// Changements faits ici (statut, like, annonce lue) : réappliqués sur toute liste qui arrive ensuite, car elle a pu être lue
+// en base juste avant. ponytail: gardés jusqu'au rechargement de la page ; un changement fait entre-temps sur un autre appareil attend ça.
+const modifs = new Map();
+const avecModifs = (l) => l.map((r) => (modifs.has(r.offer_id) ? { ...r, ...modifs.get(r.offer_id) } : r));
 function ilYa(d) {
   if (!d) return "";
   const h = Math.max(0, (Date.now() - new Date(d)) / 3600000);
@@ -442,6 +446,7 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien, onPostul
 
 // ---------- mode swipe : une carte à la fois, à droite = Postuler, à gauche = Pas pour moi ----------
 const SEUIL_SWIPE = 110;
+const NOTE_SURE = 60; // en dessous (ou sans note), le swipe à droite demande confirmation : il envoie une vraie candidature
 const PILE = 4; // cartes visibles : celle du dessus + 3 derrière
 const BORD = 30; // px qui dépassent en haut de chaque carte de derrière (sa note et son titre)
 // Recto d'une carte de la pile. `complet` = avec le texte de l'annonce (inutile pour celles du fond, dont on ne voit que le bord).
@@ -486,6 +491,7 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
   const [dx, setDx] = useState(0);
   const [sortie, setSortie] = useState(null); // pendant que la carte part : 1 = postuler, -1 = pas pour moi, 0 = plus tard
   const [attente, setAttente] = useState(null); // dernière action, annulable 7 s
+  const [aConfirmer, setAConfirmer] = useState(null); // offre peu ou pas notée : id de celle qui attend un « oui »
   const debut = useRef(null);
   const attenteRef = useRef(null);
   const reste = liste.filter((x) => !passees.has(x.offer_id));
@@ -509,8 +515,11 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
     clearTimeout(a.timer); attenteRef.current = null; setAttente(null);
     setPassees((p) => { const n = new Set(p); n.delete(a.r.offer_id); return n; });
   };
-  function partir(dir) {
-    if (!r || sortie != null) return;
+  const confirme = !!r && aConfirmer === r.offer_id;
+  function partir(dir, sur = false) {
+    if (!r || sortie != null || (dir > 0 && r.status === "ajoute")) return setDx(0);
+    if (dir > 0 && !sur && (scoreOf(r) ?? 0) < NOTE_SURE) { setDx(0); setAConfirmer(r.offer_id); return; }
+    setAConfirmer(null);
     vider();
     setSortie(dir);
     setTimeout(() => {
@@ -598,6 +607,14 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
           );
         })}
       </div>
+      {confirme ? (
+        <div role="alertdialog" aria-labelledby="swipe-confirme" className="w-full max-w-xl carte p-3 sm:pl-4 flex flex-wrap items-center gap-2">
+          <p id="swipe-confirme" className="m-0 basis-full sm:basis-auto sm:flex-1 px-1 text-sm font-semibold text-center sm:text-left">
+            {scoreOf(r) == null ? "L'IA n'a pas encore noté cette offre." : `Cette offre n'a que ${scoreOf(r)} sur 100.`} Postuler quand même ?</p>
+          <button type="button" autoFocus onClick={() => setAConfirmer(null)} className="btn-gris btn-sm flex-1 sm:flex-none">Non</button>
+          <button type="button" onClick={() => partir(1, true)} className="btn-noir btn-sm flex-1 sm:flex-none">Oui, postuler</button>
+        </div>
+      ) : (
       <div className="flex items-center justify-center gap-3">
         <button type="button" onClick={() => partir(-1)} aria-label="Pas pour moi" title="Pas pour moi (flèche gauche)"
           className="w-14 h-14 rounded-full bg-white text-ink text-xl shadow-sm hover:bg-stone-50 flex items-center justify-center">✕</button>
@@ -606,6 +623,7 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
         <button type="button" onClick={() => partir(1)} disabled={r.status === "ajoute"} aria-label="Postuler" title="Postuler pour moi (flèche droite)"
           className="h-14 px-6 rounded-full bg-ink text-white font-semibold shadow-sm hover:bg-stone-800 disabled:opacity-40">{r.status === "ajoute" ? "Dans ton suivi ✓" : "Postuler"}</button>
       </div>
+      )}
       <p className="m-0 text-[12.5px] text-stone-500 text-center">Glisse à droite pour postuler, à gauche si ce n'est pas pour toi · {reste.length} offre{reste.length > 1 ? "s" : ""}</p>
       {toast}
     </div>
@@ -711,14 +729,46 @@ function Sources({ journal, sites, setSites, setMsg, exclues }) {
   );
 }
 
+// ---------- aujourd'hui : les 5 meilleures offres de la semaine et les relances ----------
+function Aujourdhui({ offres, relances, onOuvrir, onRelances }) {
+  if (!offres.length && !relances) return null;
+  return (
+    <section aria-labelledby="aujourdhui" className="carte p-5 flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 id="aujourdhui" className="m-0 text-[17px] font-semibold tracking-[-0.01em]">Aujourd'hui
+          {offres.length > 0 && <span className="text-sm font-normal text-stone-600"> · tes meilleures offres de la semaine</span>}</h2>
+        {relances > 0 && <button type="button" onClick={onRelances} className="btn-gris btn-sm">{relances} relance{relances > 1 ? "s" : ""} à faire →</button>}
+      </div>
+      <ul className="m-0 p-0 list-none divide-y divide-stone-100">
+        {offres.map((r) => {
+          const o = r.job_offers ?? {}, s = scoreOf(r), t = tonScore(s);
+          return (
+            <li key={r.offer_id}>
+              <button type="button" onClick={() => onOuvrir(r)} className="w-full py-2.5 flex items-center gap-3 text-left group">
+                <span className="w-10 h-10 shrink-0 rounded-xl grid place-items-center text-[15px] font-bold tabular-nums" style={{ background: t.bg, color: t.fg }}>{s}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold truncate group-hover:underline underline-offset-2">{o.title}</span>
+                  <span className="block text-[13px] text-stone-600 truncate">{o.company || "Entreprise non précisée"}{o.location && ` · ${o.location}`}</span>
+                </span>
+                <span className="shrink-0 text-[12.5px] text-stone-500">{ilYa(datePub(r))}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 // ---------- onglet principal ----------
 const CLE_MODE = "cvmatch.mode";
-export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande, onResultat }) {
+export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande, onResultat, relances, onRelances }) {
   const [rows, setRows] = useState([]);
   const [exclues, setExclues] = useState(0);
   const [journal, setJournal] = useState([]);
   const [sites, setSites] = useState([]);
   const [charge, setCharge] = useState(true);
+  const [partiel, setPartiel] = useState(false); // seules les mieux notées sont là, le reste arrive
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [piste, setPiste] = useState("all");
@@ -736,14 +786,18 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
   const [enAttente, setEnAttente] = useState(null); // commande de l'assistant appliquée, en attente du résultat
 
   async function recharger() {
-    const [o, x, j, s] = await Promise.all([chargerOffres(), compterExclues(), chargerJournal(), chargerSites()]);
+    const [l, x, j, s] = await Promise.all([chargerOffres(), compterExclues(), chargerJournal(), chargerSites()]);
+    const o = avecModifs(l);
     setRows(o); setExclues(x); setJournal(j); setSites(s);
     memo = { o, x, j, s };
   }
   useEffect(() => {
     // Retour sur l'onglet : on remontre tout de suite la dernière liste, puis on la rafraîchit en arrière-plan.
-    if (memo) { setRows(memo.o); setExclues(memo.x); setJournal(memo.j); setSites(memo.s); setCharge(false); }
-    recharger().catch((e) => setMsg(e.message)).finally(() => setCharge(false));
+    let fini = false;
+    if (memo) { setRows(avecModifs(memo.o)); setExclues(memo.x); setJournal(memo.j); setSites(memo.s); setCharge(false); }
+    // Première ouverture : les mieux notées s'affichent dès qu'elles arrivent, sans attendre les milliers d'autres.
+    else chargerMeilleuresOffres().then((l) => { if (!fini && l.length) { setRows(avecModifs(l)); setPartiel(true); setCharge(false); } }).catch(() => {});
+    recharger().catch((e) => setMsg(e.message)).finally(() => { fini = true; setPartiel(false); setCharge(false); });
   }, []);
   useEffect(() => { try { localStorage.setItem(CLE_FILTRES, JSON.stringify(f)); } catch { /* stockage indisponible */ } setNb(30); }, [f]);
   useEffect(() => { try { localStorage.setItem(CLE_MODE, mode); } catch { /* stockage indisponible */ } }, [mode]);
@@ -797,7 +851,7 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
     finally { setBusy(""); }
   }
 
-  const patch = (id, p) => setRows((l) => l.map((r) => (r.offer_id === id ? { ...r, ...p } : r)));
+  const patch = (id, p) => { modifs.set(id, { ...modifs.get(id), ...p }); setRows((l) => l.map((r) => (r.offer_id === id ? { ...r, ...p } : r))); };
   const statut = async (r, status) => { patch(r.offer_id, { status }); try { await majMatch(r.offer_id, { status }); } catch { /* optimiste */ } };
   const marquerVu = (r) => { if (r.status === "nouveau") statut(r, "vu"); };
   const aimer = async (r) => { patch(r.offer_id, { liked: !r.liked }); try { await majMatch(r.offer_id, { liked: !r.liked }); } catch { patch(r.offer_id, { liked: r.liked }); setMsg("Like non enregistré."); } };
@@ -862,11 +916,14 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
   }, [base, f, tri, secteurDe, idsMots]);
   const motsEnCours = f.mots?.length > 0 && !idsMots;
   useEffect(() => {
-    if (enAttente == null || charge || motsEnCours) return;
+    if (enAttente == null || charge || partiel || motsEnCours) return;
     onResultat?.(enAttente, filtrees.length);
     setEnAttente(null);
-  }, [enAttente, charge, motsEnCours, filtrees.length]); // eslint-disable-line
+  }, [enAttente, charge, partiel, motsEnCours, filtrees.length]); // eslint-disable-line
   const actifs = nbActifs(f);
+  const ouvrir = (r) => { setFiche(r.offer_id); marquerVu(r); avecDescription(r); };
+  const duJour = useMemo(() => base.filter((r) => (scoreOf(r) ?? 0) >= NOTE_SURE && Date.now() - datePub(r) < 7 * 86400000)
+    .sort((a, b) => cleScore(b) - cleScore(a) || datePub(b) - datePub(a)).slice(0, 5), [base]);
   // « Tout effacer » remet aussi la vue, sinon on croit avoir tout enlevé alors qu'on regarde encore les ignorées.
   const effacer = () => { setF(FILTRES_VIDES); setVue("a_voir"); };
   // Actions communes à la carte et à la fiche.
@@ -894,13 +951,13 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
       <div className="flex flex-wrap items-end gap-x-5 gap-y-4 pt-2">
         <div className={`flex-1 ${mode === "swipe" ? "min-w-0 self-center" : "min-w-[260px]"}`}>
           <h1 className={`m-0 font-semibold tracking-[-0.04em] leading-[1.02] ${mode === "swipe" ? "text-[24px] sm:text-[32px]" : "text-[32px] sm:text-[48px]"}`}>
-            {mode === "swipe" && !charge ? `${actives.length} à regarder` : charge ? "Chargement des offres…" : <>
+            {mode === "swipe" && !charge && !partiel ? `${actives.length} à regarder` : partiel ? <>Tes mieux notées.<br className={mode === "swipe" ? "hidden" : ""} /> <span className="text-stone-500">Le reste arrive…</span></> : charge ? "Chargement des offres…" : <>
               {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
               <span className="text-stone-500">{actives.length} à regarder.</span>
             </>}
           </h1>
           <p className={`mb-0 text-sm text-stone-600 ${mode === "swipe" ? "mt-1.5 hidden sm:block" : "mt-3"}`}>
-            {derniere ? `Dernière collecte ${ilYa(derniere)}` : "Aucune collecte pour l'instant"}{" · "}
+            {charge || partiel ? "Chargement" : derniere ? `Dernière collecte ${ilYa(derniere)}` : "Aucune collecte pour l'instant"}{" · "}
             <button type="button" onClick={() => lancer("refresh")} disabled={!!busy} className="font-semibold text-ink underline underline-offset-[3px] disabled:no-underline disabled:text-stone-500">
               {busy === "refresh" ? "recherche en cours…" : busy ? "scan des sites…" : "Actualiser"}</button>
           </p>
@@ -921,7 +978,7 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
           className={`h-11 basis-full sm:basis-auto sm:flex-1 min-w-0 px-4 rounded-xl bg-white text-sm outline-none border border-transparent focus:border-ink ${mode === "swipe" && !q ? "hidden sm:block" : ""}`} />
         <select aria-label="Type de poste" value={piste} onChange={(e) => { setPiste(e.target.value); setNb(30); }}
           className="h-11 flex-1 sm:flex-none min-w-0 px-3 rounded-xl bg-white text-sm font-semibold cursor-pointer outline-none">
-          {PISTES.map(([v, l]) => <option key={v} value={v}>{l} ({parPiste(v)})</option>)}
+          {PISTES.map(([v, l]) => <option key={v} value={v}>{l}{charge || partiel ? "" : ` (${parPiste(v)})`}</option>)}
         </select>
         <button type="button" onClick={() => setVue((v) => (v === "likees" ? "a_voir" : "likees"))} aria-pressed={vue === "likees"} aria-label="Mes offres likées" title="Mes offres likées"
           className={`w-11 h-11 shrink-0 rounded-xl text-lg transition ${vue === "likees" ? "bg-ink text-white" : "bg-white text-stone-700 hover:text-ink"}`}>♥</button>
@@ -962,8 +1019,10 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
 
       {voirSources && <Sources exclues={exclues} journal={journal} sites={sites} setSites={setSites} setMsg={setMsg} />}
 
+      {mode === "liste" && !charge && vue === "a_voir" && !actifs && !q && !voirFiltres && <Aujourdhui offres={duJour} relances={relances} onOuvrir={ouvrir} onRelances={onRelances} />}
+
       {/* Liste */}
-      {charge || motsEnCours ? (
+      {charge || motsEnCours || (partiel && !filtrees.length) ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{[0, 1, 2].map((i) => <div key={i} className="h-60 carte animate-pulse" />)}</div>
       ) : mode === "swipe" && filtrees.length > 0 ? (
         <Swipe liste={filtrees} actions={actions} onIgnorer={(r) => statut(r, "ignore")} onCharger={avecDescription}
@@ -978,7 +1037,7 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {filtrees.slice(0, nb).map((r) => (
               <OffreCard key={r.offer_id} r={r} {...actions(r)}
-                onOuvrir={() => { setFiche(r.offer_id); marquerVu(r); avecDescription(r); }}
+                onOuvrir={() => ouvrir(r)}
                 onIgnorer={() => statut(r, "ignore")}
                 onRestaurer={() => statut(r, "vu")} />
             ))}

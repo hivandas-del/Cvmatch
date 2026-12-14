@@ -6,7 +6,6 @@ import {
   creerAnalyse, chargerAnalyses, chargerAnalyse, declencherAnalyse, relancerAnalyse, supprimerAnalyse,
 } from "./supabase";
 import { AttenteAnalyse, ErreurAnalyse, ListeAnalyses } from "./Analyse";
-import { extraireTexte } from "./extract";
 import Radar from "./Radar";
 import Refonte from "./Refonte";
 import Profil from "./Profil";
@@ -15,12 +14,13 @@ import DetailCandidature from "./DetailCandidature";
 import { ChampMotDePasse, messageErreur } from "./Compte";
 import { tonScore, initiales } from "./ui";
 import { comprendre } from "./assistant";
+import { bilan } from "./bilan";
 
 const STATUTS = ["À postuler", "Envoyée", "Relancée", "Entretien", "Refusée", "Offre"];
 const CONTRATS = ["CDI", "VIE", "Graduate Program", "Stage", "Alternance", "CDD"];
 const statutColor = {
   "À postuler": "bg-stone-100 text-stone-700", Envoyée: "bg-blue-50 text-blue-800",
-  Relancée: "bg-amber-50 text-amber-800", Entretien: "bg-violet-50 text-violet-800",
+  Relancée: "bg-amber-50 text-amber-800", Entretien: "bg-ink text-white",
   Refusée: "bg-red-50 text-red-800", Offre: "bg-green-50 text-green-800",
 };
 const joursDepuis = (d) => Math.floor((Date.now() - new Date(d)) / 86400000);
@@ -324,6 +324,36 @@ function Assistant({ messages, onEnvoyer, onFermer }) {
   );
 }
 
+// ---------- Suivi : ce qui donne des réponses ----------
+function Bilan({ candidatures }) {
+  const b = bilan(candidatures);
+  if (!b.total.envoyees) return null;
+  const pct = (n, sur) => `${Math.round((n / sur) * 100)} %`;
+  return (
+    <details className="carte p-5">
+      <summary className="cursor-pointer text-[15px] font-semibold">
+        Ce qui marche <span className="font-normal text-stone-600">· {b.total.reponses} réponse{b.total.reponses > 1 ? "s" : ""} sur {b.total.envoyees} envoyée{b.total.envoyees > 1 ? "s" : ""} ({pct(b.total.reponses, b.total.envoyees)})</span>
+      </summary>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-6 pt-5">
+        {[["Par site", b.sites], ["Par note", b.notes]].map(([titre, lignes]) => (
+          <table key={titre} className="w-full text-sm self-start">
+            <thead><tr className="text-right text-[12px] font-semibold text-stone-500">
+              <th className="text-left py-2">{titre}</th><th className="pl-3">Envoyées</th><th className="pl-3">Réponses</th><th className="pl-3">Entretiens</th>
+            </tr></thead>
+            <tbody>{lignes.map((l) => (
+              <tr key={l.nom} className="border-t border-stone-100 text-right tabular-nums">
+                <td className="text-left py-2 font-medium break-words">{l.nom}</td><td>{l.envoyees}</td>
+                <td>{l.reponses} <span className="text-stone-500">({pct(l.reponses, l.envoyees)})</span></td><td>{l.entretiens}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        ))}
+      </div>
+      <p className="mt-4 mb-0 text-[12.5px] text-stone-500">Un refus compte comme une réponse. Avec moins de 10 candidatures sur une ligne, le pourcentage ne veut pas dire grand-chose.</p>
+    </details>
+  );
+}
+
 function Dashboard({ userId, email }) {
   const [tab, setTab] = useState(IMPRIMER ? "refonte" : "radar");
   const [menu, setMenu] = useState(false);
@@ -417,6 +447,7 @@ function Dashboard({ userId, email }) {
     if (!f) return;
     setErr(""); setCvLoading(true);
     try {
+      const { extraireTexte } = await import("./extract"); // lecteurs PDF/Word : lourds, chargés au besoin
       const txt = await extraireTexte(f);
       if (!txt) { setErr("CV illisible (peut-être scanné en image). Colle le texte à la main."); setCvManuel(true); }
       else { setCv(txt); setCvNom(f.name); }
@@ -629,7 +660,8 @@ function Dashboard({ userId, email }) {
         )}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
-        {tab === "radar" && <Radar onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat} />}
+        {tab === "radar" && <Radar onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat}
+          relances={aRelancer.length} onRelances={() => aller("message")} />}
 
         {tab === "analyse" && (
           <div className="flex flex-col gap-5">
@@ -744,6 +776,7 @@ function Dashboard({ userId, email }) {
         {tab === "suivi" && (
           <div className="flex flex-col gap-5">
             {titrePage("Suivi", `${candidatures.length} candidature${candidatures.length > 1 ? "s" : ""} · synchronisé sur tous tes appareils.`)}
+            <Bilan candidatures={candidatures} />
             <div className="flex gap-2 items-center">
               <button onClick={ligneVide} className="btn-blanc btn-sm shrink-0">+ Ligne</button>
               <div className="flex gap-2 ml-auto min-w-0">

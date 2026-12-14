@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { chargerProfilComplet, enregistrerProfil, enregistrerReponses, declencherProfil, appelRadar, enregistrerCompetences, enregistrerBrief } from "./supabase";
-import { extraireTexte } from "./extract";
 import MonCompte from "./Compte";
 
 // Mon profil : 2 documents (le CV et « ce que je cherche »). Claude les lit, cale la recherche du radar
@@ -31,6 +30,7 @@ function Document({ numero, titre, aide, texte, setTexte, fichier, setFichier, p
     if (!f) return;
     setErr(""); setLecture(true);
     try {
+      const { extraireTexte } = await import("./extract"); // lecteurs PDF/Word : lourds, chargés au besoin
       const t = await extraireTexte(f);
       if (!t) { setErr("Fichier illisible (scan en image ?). Colle le texte à la main."); setOuvert(true); }
       else { setTexte(t); setFichier(f.name); }
