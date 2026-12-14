@@ -53,9 +53,13 @@ function lePoste(secs, titre) {
   if (!tout.length || meilleur < 0) return { poste: null, missions: [] };
   const i = notes.indexOf(meilleur);
   // Les missions : la section du même nom si elle existe, sinon les phrases qui suivent l'accroche.
-  const enSection = tout.filter((x, j) => x.nom === "missions" && j !== i);
-  const suite = (enSection.length ? enSection : tout.slice(i + 1).filter((x) => x.nom === "intro")).map((x) => x.t).filter((t) => !BLABLA.test(t) && !PAS_MISSION.test(t));
-  return { poste: couper(tout[i].t, 220), missions: suite.slice(0, 3).map((t) => couper(t, 110)) };
+  const utile = (t) => !BLABLA.test(t) && !PAS_MISSION.test(t);
+  // Le poste continue tant que ce sont de vraies phrases de la même section (une puce n'a pas de point final).
+  let poste = tout[i].t, fin = i;
+  for (let n; (n = tout[fin + 1]) && n.nom === tout[i].nom && /[.!?]$/.test(tout[fin].t) && /[.!?]$/.test(n.t) && utile(n.t) && poste.length + n.t.length < 420; fin++) poste += ` ${n.t}`;
+  const enSection = tout.filter((x, j) => x.nom === "missions" && (j < i || j > fin));
+  const suite = (enSection.length ? enSection : tout.slice(fin + 1).filter((x) => x.nom === "intro")).map((x) => x.t).filter(utile);
+  return { poste: couper(poste, 420), missions: suite.slice(0, 5).map((t) => couper(t, 160)) };
 }
 
 // ---------- compétences demandées ----------

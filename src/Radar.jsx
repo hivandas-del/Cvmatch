@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   chargerOffres, chargerMeilleuresOffres, chargerDescription, trouverContacts, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
 } from "./supabase";
@@ -214,7 +214,7 @@ function Pastille({ r, grande }) {
   );
 }
 
-function Puces({ r, court }) {
+function Puces({ r }) {
   const o = r.job_offers ?? {};
   const s = scoreOf(r);
   const t = tonScore(s);
@@ -228,8 +228,8 @@ function Puces({ r, court }) {
       <span className="text-[13px] font-semibold" style={{ color: t.fg }}>{s == null ? "Pas encore notée" : t.label}</span>
       {r.piste && <span className="puce bg-stone-100 font-medium">{pisteLabel[r.piste]}</span>}
       {o.contract && !(pisteLabel[r.piste] ?? "").startsWith(o.contract) && <span className="puce bg-stone-100">{o.contract}</span>}
-      {!court && sal && <span className="puce bg-stone-100">{sal}</span>}
-      {!court && o.remote && <span className="puce bg-stone-100">Remote</span>}
+      {sal && <span className="puce bg-stone-100">{sal}</span>}
+      {o.remote && <span className="puce bg-stone-100">Remote</span>}
     </div>
   );
 }
@@ -457,70 +457,91 @@ function FicheOffre({ r, annonceDabord, onFermer, onLike, onPourMoi, onDirect, o
 // ---------- mode swipe : une carte à la fois, à droite = Postuler, à gauche = Pas pour moi ----------
 const SEUIL_SWIPE = 110;
 const NOTE_SURE = 60; // en dessous (ou sans note), le swipe à droite demande confirmation : il envoie une vraie candidature
-const PILE = 4; // cartes visibles : celle du dessus + 3 derrière
-const BORD = 30; // px qui dépassent en haut de chaque carte de derrière (sa note et son titre)
+const PILE = 3; // cartes visibles : celle du dessus + 2 derrière
+const BORD = 9; // px qui dépassent en bas de chaque carte de derrière
 const TITRE_RUBRIQUE = "m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500";
-// L'essentiel de l'annonce, tiré du texte sans IA (resume.js). L'annonce entière est dans la fiche, au clic sur la carte.
-function ResumeOffre({ r }) {
-  const o = r.job_offers ?? {};
-  const x = useMemo(() => resumer(o), [o.description, o.remote]); // eslint-disable-line
-  const attend = o.description === undefined;
-  const faits = [["Salaire", salaire(o) ?? o.salary_text ?? x.salaire, "pas annoncé"], ["Télétravail", x.teletravail, "pas précisé"]];
-  return (<>
-    <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 text-[14px]">
-      {faits.map(([nom, v, vide]) => (
-        <div key={nom} className="flex gap-1.5 min-w-0">
-          <dt className="text-stone-500">{nom}</dt>
-          <dd className={`m-0 min-w-0 break-words ${v ? "font-semibold" : "text-stone-500"}`}>{v ?? (attend ? "…" : vide)}</dd>
-        </div>
-      ))}
-    </dl>
-    <section className="flex flex-col gap-1.5">
-      <h3 className={TITRE_RUBRIQUE}>Le poste</h3>
-      {x.poste ? <p className="m-0 text-[14px] leading-snug text-stone-700 break-words">{x.poste}</p>
-        : <p className="m-0 text-[13.5px] text-stone-500">{attend ? "Chargement de l'annonce…" : "Le site ne donne pas le détail du poste ici : ouvre l'annonce d'origine."}</p>}
-    </section>
-    {x.competences.length > 0 && (
-      <section className="flex flex-col gap-1.5">
-        <h3 className={TITRE_RUBRIQUE}>Compétences demandées</h3>
-        <div className="flex flex-wrap gap-1.5">{x.competences.slice(0, 12).map((c) => <span key={c} className="puce bg-stone-100">{c}</span>)}</div>
-      </section>
-    )}
-    {x.missions.length > 0 && (
-      <section className="flex flex-col gap-1.5">
-        <h3 className={TITRE_RUBRIQUE}>Les missions</h3>
-        {x.missions.map((m, i) => <p key={i} className="m-0 text-[13px] leading-snug text-stone-600 flex gap-2"><span aria-hidden="true" className="text-stone-400">→</span><span className="min-w-0 break-words">{m}</span></p>)}
-      </section>
-    )}
-    {r.verdict && (
-      <section className="flex flex-col gap-1.5">
-        <h3 className={TITRE_RUBRIQUE}>Pour toi</h3>
-        <p className="m-0 text-[14px] leading-relaxed text-stone-700">{r.verdict}</p>
-      </section>
-    )}
-  </>);
+const ICONES = {
+  entreprise: "M3 8h18v12H3zM8 8V5h8v3M3 13h18",
+  lieu: "M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11ZM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+  salaire: "M3 6h18v13H3zM3 10h18M16 14.5h2",
+  teletravail: "M4 11l8-7 8 7v9H4zM10 20v-5h4v5",
+  experience: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2",
+};
+function Info({ icone, vide, children }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 min-w-0 ${vide ? "text-stone-500" : ""}`}>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-stone-500"><path d={ICONES[icone]} /></svg>
+      <span className="min-w-0 break-words">{children}</span>
+    </span>
+  );
 }
-// Recto d'une carte de la pile. `complet` = avec le résumé (inutile pour celles du fond, dont on ne voit que le bord).
+// Recto d'une carte de la pile : bandeau à la couleur de la note, puis l'essentiel de l'annonce tiré du texte sans IA (resume.js).
+// L'annonce entière est dans la fiche, au clic. `complet` = avec le résumé (inutile pour celles du fond, dont on ne voit que le bord).
 function RectoSwipe({ r, complet, onLike, onOuvrir }) {
   const o = r.job_offers ?? {};
+  const x = useMemo(() => (complet ? resumer(o) : null), [complet, o.description, o.remote]); // eslint-disable-line
+  const s = scoreOf(r);
+  const t = tonScore(s);
+  const raisons = Array.isArray(r.reasons) ? r.reasons : [];
+  const contrat = r.piste === "VIE" ? "VIE" : o.contract || pisteLabel[r.piste];
+  const sal = salaire(o) ?? o.salary_text ?? x?.salaire;
+  const exp = x?.competences.find((c) => /expérience|Débutant/.test(c));
+  const savoirs = x?.competences.filter((c) => c !== exp) ?? [];
+  const texte = x?.poste ?? (o.description || (o.description === undefined ? "Chargement de l'annonce…" : "Le site ne donne pas le détail du poste ici : ouvre l'annonce d'origine."));
   return (<>
-    <div className="p-4 pb-3 sm:p-5 sm:pb-4 flex flex-col gap-3 border-b border-stone-100">
-      <div className="flex gap-3.5">
-        <Pastille r={r} />
-        <div className="min-w-0 flex-1">
-          <h2 className="m-0 text-[18px] font-semibold leading-snug tracking-[-0.01em] break-words line-clamp-3">{o.title}</h2>
-          <p className="m-0 mt-0.5 text-sm text-stone-600 truncate">{o.company || "Entreprise non précisée"}{o.location && ` · ${o.location}`}</p>
-        </div>
+    <div className="px-5 pt-3.5 pb-3 sm:px-6 sm:pt-4 shrink-0" style={{ background: t.bg, color: t.fg }}>
+      <div className="flex items-center gap-2">
+        {contrat && <span className="puce bg-white/70 font-semibold">{contrat}</span>}
+        <span className="ml-auto text-[13.5px] font-medium text-stone-700">{ilYa(o.posted_at || r.created_at)}</span>
         <Coeur actif={r.liked} onClick={onLike} />
       </div>
-      <Puces r={r} court />
+      <p className="m-0 flex items-baseline gap-2.5 leading-none">
+        {s == null ? <span className="text-[26px] sm:text-[30px] font-bold tracking-[-0.02em]">Pas encore notée</span> : <>
+          <span className="text-[42px] sm:text-[52px] font-bold tracking-[-0.04em] tabular-nums">{s}%</span>
+          <span className="text-[13.5px] font-medium uppercase tracking-wide text-stone-700">de match{r.score_cv_adapte != null && " · CV adapté"}</span>
+        </>}
+      </p>
+      {r.verdict && <p className="m-0 mt-1.5 text-[14px] leading-snug font-medium text-stone-800 line-clamp-2">{r.verdict}</p>}
     </div>
-    {complet && (
-      <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain px-4 py-3 sm:px-5 sm:py-4 flex flex-col gap-3 sm:gap-3.5">
-        <ResumeOffre r={r} />
-        <button type="button" onClick={(e) => { e.stopPropagation(); onOuvrir(); }} className="btn-gris btn-sm shrink-0">Lire l'annonce entière</button>
+    {x && (<>
+      <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-5 pt-4 pb-7 sm:px-6 sm:pt-5 flex flex-col gap-4">
+        <div className="flex gap-3.5 items-start">
+          <span aria-hidden="true" className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl bg-stone-100 flex items-center justify-center text-xl font-bold text-stone-600">{(o.company || o.title || "?").trim().charAt(0).toUpperCase()}</span>
+          <h2 className="m-0 min-w-0 flex-1 self-center text-[20px] sm:text-[23px] font-bold leading-tight tracking-[-0.02em] break-words line-clamp-3">{o.title}</h2>
+        </div>
+        <div className="flex flex-col gap-2 text-[15px]">
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            <Info icone="entreprise"><span className="font-semibold">{o.company || "Entreprise non précisée"}</span></Info>
+            {o.location && <Info icone="lieu">{o.location}</Info>}
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            <Info icone="salaire" vide={!sal}>{sal ?? "Salaire non annoncé"}</Info>
+            <Info icone="teletravail" vide={!x.teletravail}>{x.teletravail === "Non" ? "Pas de télétravail" : `Télétravail ${x.teletravail?.toLowerCase() ?? "non précisé"}`}</Info>
+            {exp && <Info icone="experience">{exp}</Info>}
+          </div>
+        </div>
+        <p className="m-0 text-[15.5px] leading-relaxed text-stone-700 break-words">{texte}</p>
+        {[["Ce que tu feras", x.missions], ["Pourquoi cette note", raisons]].map(([titre, l], i) => (
+          <Fragment key={titre}>
+            {l.length > 0 && (
+              <section className="flex flex-col gap-2">
+                <h3 className={TITRE_RUBRIQUE}>{titre}</h3>
+                <ul className="m-0 pl-4 list-disc marker:text-stone-400 flex flex-col gap-1.5 text-[14.5px] leading-snug text-stone-700">{l.map((m, j) => <li key={j} className="break-words">{m}</li>)}</ul>
+              </section>
+            )}
+            {i === 0 && savoirs.length > 0 && (
+              <section className="flex flex-col gap-2">
+                <h3 className={TITRE_RUBRIQUE}>Ce qu'ils demandent</h3>
+                <div className="flex flex-wrap gap-1.5">{savoirs.slice(0, 14).map((c) => <span key={c} className="puce bg-stone-100 text-[13.5px]">{c}</span>)}</div>
+              </section>
+            )}
+          </Fragment>
+        ))}
       </div>
-    )}
+      <div className="relative shrink-0 pb-3 text-center before:absolute before:inset-x-0 before:bottom-full before:h-8 before:bg-gradient-to-t before:from-white before:to-transparent before:pointer-events-none">
+        <button type="button" onClick={(e) => { e.stopPropagation(); onOuvrir(); }} className="h-8 px-3 text-[13.5px] font-medium text-stone-600 hover:text-ink">Touche la carte pour voir toute l'annonce</button>
+      </div>
+    </>)}
   </>);
 }
 function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
@@ -611,11 +632,11 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
   // Plus la carte du dessus s'éloigne, plus celles de derrière avancent vers leur nouvelle place.
   const avance = sortie != null ? 1 : Math.min(1, Math.abs(dx) / (SEUIL_SWIPE * 2));
   const devant = sortie == null ? `translateX(${dx}px) rotate(${dx / 24}deg)` : sortie ? `translateX(${sortie * 130}%) rotate(${sortie * 14}deg)` : "translateY(-115%)";
-  const derriere = (i) => { const p = i - avance; return `translateY(${-p * BORD}px) scale(${1 - p * 0.045})`; };
+  const derriere = (i) => { const p = i - avance; return `translateY(${p * BORD}px) scale(${1 - p * 0.03}) rotate(${p * 0.4}deg)`; };
   return (
     <div className="flex flex-col items-center gap-4 overflow-x-clip -mx-4 px-4">
-      {/* Marge du haut = bords des cartes de derrière ; la hauteur laisse les boutons visibles sans défiler. */}
-      <div className="relative w-full max-w-xl h-[calc(100dvh-490px)] md:h-[calc(100dvh-430px)] min-h-[350px] max-h-[720px]" style={{ marginTop: BORD * Math.min(PILE - 1, reste.length - 1) }}>
+      {/* Marge du bas = bords des cartes de derrière ; la hauteur laisse les boutons visibles sans défiler. */}
+      <div className="relative w-full max-w-[640px] h-[calc(100dvh-385px)] md:h-[calc(100dvh-300px)] lg:h-[calc(100dvh-236px)] min-h-[400px] max-h-[780px]" style={{ marginBottom: BORD * Math.min(PILE - 1, reste.length - 1) }}>
         {reste.slice(0, PILE).map((x, i) => {
           const dessus = i === 0;
           const op = x.job_offers ?? {};
@@ -623,8 +644,8 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
             <article key={x.offer_id} {...(dessus
               ? { onClick: () => { if (!aGlisse.current && sortie == null) onOuvrir(x); }, onPointerDown: bas, onPointerMove: bouge, onPointerUp: lache, onPointerCancel: () => { debut.current = null; setDx(0); }, "aria-label": `${op.title} chez ${op.company || "entreprise non précisée"}` }
               : { "aria-hidden": true, inert: "" })}
-              style={{ zIndex: PILE - i, transform: dessus ? devant : derriere(i), transformOrigin: dessus ? "center" : "top", transition: glisse ? "none" : "transform .22s ease-out" }}
-              className={`absolute inset-0 carte border border-stone-200 flex flex-col overflow-hidden select-none motion-reduce:transition-none ${dessus ? "shadow-2xl shadow-black/15 touch-pan-y cursor-pointer active:cursor-grabbing" : "shadow-lg shadow-black/10"}`}>
+              style={{ zIndex: PILE - i, transform: dessus ? devant : derriere(i), transformOrigin: dessus ? "center" : "bottom", transition: glisse ? "none" : "transform .22s ease-out" }}
+              className={`absolute inset-0 rounded-[28px] bg-white border border-stone-200 flex flex-col overflow-hidden select-none motion-reduce:transition-none ${dessus ? "shadow-2xl shadow-black/15 touch-pan-y cursor-pointer active:cursor-grabbing" : "shadow-lg shadow-black/10"}`}>
               {dessus && (<>
                 <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, dx / SEUIL_SWIPE)) }}
                   className="pointer-events-none absolute z-10 top-6 left-5 -rotate-12 px-3 py-1.5 rounded-lg bg-ink text-white text-[15px] font-bold uppercase tracking-wider">Postuler</span>
@@ -632,16 +653,6 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
                   className="pointer-events-none absolute z-10 top-6 right-5 rotate-12 px-3 py-1.5 rounded-lg bg-white border-2 border-ink text-ink text-[15px] font-bold uppercase tracking-wider">Pas pour moi</span>
               </>)}
               <RectoSwipe r={x} complet={i < 2} onLike={actions(x).onLike} onOuvrir={() => onOuvrir(x)} />
-              {/* Cartes de derrière : un bandeau avec la note et le titre, qui s'efface quand la carte arrive devant */}
-              {!dessus && (
-                <span className="pointer-events-none absolute inset-0 bg-white px-5" style={{ opacity: Math.min(1, i - avance), transition: glisse ? "none" : "opacity .22s ease-out" }}>
-                  <span className="h-[30px] flex items-center gap-2.5 min-w-0 text-[13px]">
-                    <span className="font-bold tabular-nums shrink-0" style={{ color: tonScore(scoreOf(x)).fg }}>{scoreOf(x) ?? "—"}</span>
-                    <span className="font-semibold truncate">{op.title}</span>
-                    <span className="text-stone-500 truncate shrink-[3] hidden sm:inline">{op.company}</span>
-                  </span>
-                </span>
-              )}
             </article>
           );
         })}
@@ -663,7 +674,6 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
           className="h-14 px-6 rounded-full bg-ink text-white font-semibold shadow-sm hover:bg-stone-800 disabled:opacity-40">{r.status === "ajoute" ? "Dans ton suivi ✓" : "Postuler"}</button>
       </div>
       )}
-      <p className="m-0 text-[12.5px] text-stone-500 text-center">Touche la carte pour lire l'annonce entière. Glisse à droite pour postuler, à gauche si ce n'est pas pour toi · {reste.length} offre{reste.length > 1 ? "s" : ""}</p>
       {toast}
     </div>
   );
@@ -999,16 +1009,17 @@ export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, 
 
   return (
     <div className={`flex flex-col ${mode === "swipe" ? "gap-4" : "gap-6"}`}>
-      {/* En-tête */}
-      <div className="flex flex-wrap items-end gap-x-5 gap-y-4 pt-2">
+      {/* En-tête. En Swipe sur ordi, titre et barre tiennent sur une ligne : la place va à la carte. */}
+      <div className={mode === "swipe" ? "flex flex-col gap-4 lg:flex-row lg:items-center lg:gap-3 pt-2" : "contents"}>
+      <div className={`flex flex-wrap items-end gap-x-5 gap-y-4 ${mode === "swipe" ? "" : "pt-2"}`}>
         <div className={`flex-1 ${mode === "swipe" ? "min-w-0 self-center" : "min-w-[260px]"}`}>
-          <h1 className={`m-0 font-semibold tracking-[-0.04em] leading-[1.02] ${mode === "swipe" ? "text-[24px] sm:text-[32px]" : "text-[32px] sm:text-[48px]"}`}>
+          <h1 className={`m-0 font-semibold tracking-[-0.04em] leading-[1.02] ${mode === "swipe" ? "text-[24px]" : "text-[32px] sm:text-[48px]"}`}>
             {mode === "swipe" && !charge && !partiel ? `${actives.length} à regarder` : partiel ? <>{rows.length ? "Tes mieux notées." : "Offres indisponibles."}<br className={mode === "swipe" ? "hidden" : ""} /> <span className="text-stone-500">{partiel === "cours" ? "Le reste arrive…" : rows.length ? "Liste incomplète." : "Réessaie dans un instant."}</span></> : charge ? "Chargement des offres…" : <>
               {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
               <span className="text-stone-500">{actives.length} à regarder.</span>
             </>}
           </h1>
-          <p className={`mb-0 text-sm text-stone-600 ${mode === "swipe" ? "mt-1.5 hidden sm:block" : "mt-3"}`}>
+          <p className={`mb-0 text-sm text-stone-600 ${mode === "swipe" ? (partiel === "echec" ? "mt-1" : "hidden") : "mt-3"}`}>
             {partiel === "echec" ? <>Le chargement a échoué · <button type="button" onClick={() => { setPartiel("cours"); chargerTout(); }} className="font-semibold text-ink underline underline-offset-[3px]">Réessayer</button></> : charge || partiel ? "Chargement" : derniere ? `Dernière collecte ${ilYa(derniere)}` : "Aucune collecte pour l'instant"}{" · "}
             <button type="button" onClick={() => lancer("refresh")} disabled={!!busy} className="font-semibold text-ink underline underline-offset-[3px] disabled:no-underline disabled:text-stone-500">
               {busy === "refresh" ? "recherche en cours…" : busy ? "scan des sites…" : "Actualiser"}</button>
@@ -1022,10 +1033,8 @@ export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, 
         </div>
       </div>
 
-      {msg && <div role="status" className="px-4 py-3.5 rounded-xl bg-white text-sm">{msg}</div>}
-
       {/* Une seule barre : chercher, piste, likées, filtres, et le reste dans « ⋯ » */}
-      <div className="flex flex-wrap gap-2 items-center">
+      <div className={`flex flex-wrap gap-2 items-center ${mode === "swipe" ? "lg:flex-1 lg:flex-nowrap lg:min-w-0" : ""}`}>
         <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" placeholder="Rechercher un titre, une entreprise, une ville…"
           className={`h-11 basis-full sm:basis-auto sm:flex-1 min-w-0 px-4 rounded-xl bg-white text-sm outline-none border border-transparent focus:border-ink ${mode === "swipe" && !q ? "hidden sm:block" : ""}`} />
         <select aria-label="Type de poste" value={piste} onChange={(e) => { setPiste(e.target.value); setNb(30); }}
@@ -1046,14 +1055,18 @@ export default function Radar({ userId, onSuivi, onPourMoi, directDe, onDirect, 
           {menu && (<>
             <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />
             <div role="menu" className="absolute right-0 top-12 w-64 carte p-2 shadow-lg z-40">
-              {[[voirSources ? "Fermer les sources" : "Sources et sites carrières", () => setVoirSources((v) => !v)], ["Scanner les sites carrières", () => lancer("collect_sites")]].map(([l, fn], i) => (
-                <button key={i} type="button" role="menuitem" disabled={i === 1 && !!busy} onClick={() => { setMenu(false); fn(); }}
+              {[[voirSources ? "Fermer les sources" : "Sources et sites carrières", () => setVoirSources((v) => !v)], ["Chercher de nouvelles offres", () => lancer("refresh")], ["Scanner les sites carrières", () => lancer("collect_sites")]].map(([l, fn], i) => (
+                <button key={i} type="button" role="menuitem" disabled={i > 0 && !!busy} onClick={() => { setMenu(false); fn(); }}
                   className="w-full text-left px-3 h-11 rounded-xl text-sm font-semibold hover:bg-stone-100 disabled:opacity-40">{l}</button>
               ))}
             </div>
           </>)}
         </div>
       </div>
+
+      </div>
+
+      {msg && <div role="status" className="px-4 py-3.5 rounded-xl bg-white text-sm">{msg}</div>}
 
       {voirFiltres && <PanneauFiltres f={f} setF={setF} vue={vue} setVue={setVue} tri={tri} setTri={setTri} options={options} total={filtrees.length} onFermer={() => setVoirFiltres(false)} />}
       {!voirFiltres && (actifs > 0 || vue !== "a_voir") && (
