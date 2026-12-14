@@ -9,12 +9,6 @@ export function tonScore(s) {
   return { bg: "#FEE2E2", fg: "#B91C1C", trait: "#DC2626", label: "Pas adapté" };
 }
 
-export const LEGENDE = [
-  { trait: "#16A34A", texte: `${SEUIL_BON}+ très bon` },
-  { trait: "#EA580C", texte: `${SEUIL_MOYEN}–${SEUIL_BON - 1} moyen` },
-  { trait: "#DC2626", texte: `< ${SEUIL_MOYEN} pas adapté` },
-];
-
 export function initiales(email = "") {
   const nom = email.split("@")[0].replace(/[0-9]+/g, "");
   const parts = nom.split(/[._-]+/).filter(Boolean);

@@ -36,8 +36,10 @@ type Offer = {
   description: string | null; posted_at: string | null;
 };
 
+const ENTITES: Record<string, string> = { eacute: "é", egrave: "è", ecirc: "ê", euml: "ë", agrave: "à", acirc: "â", ccedil: "ç", icirc: "î", iuml: "ï", ocirc: "ô", ugrave: "ù", ucirc: "û",
+  Eacute: "É", Egrave: "È", Agrave: "À", Ccedil: "Ç", oelig: "œ", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", ndash: "–", mdash: "—", bull: "•", euro: "€" };
 const decode = (s: string) =>
-  s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&hellip;/g, "…")
+  s.replace(/&([A-Za-z]{4,6});/g, (m, n) => ENTITES[n] ?? m).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&hellip;/g, "…")
     .replace(/&#x([0-9a-f]{1,6});/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/&#(\d{1,7});/g, (_, d) => String.fromCodePoint(+d))
     .replace(/&amp;/g, "&");
@@ -707,7 +709,81 @@ const ETRANGER: Record<string, [string, (p: (o: Offer) => void, q: string[]) => 
   teletravail: ["Télétravail (Himalayas, Jobicy)", collectTeletravail],
 };
 
+// Ordre de lecture des fiches : vrai titre data / IA d'abord, puis annonce française (« H/F », « F-H-X », « CDI »).
+const rangTitre = (t: string) => 2 * +/\b(data|donnees|ia|ai|genai|llm|bi|analytics|intelligence artificielle|artificial intelligence|machine learning|automatisation)\b/.test(norm(t)) + +FR_TITRE.test(t);
+const FR_TITRE = /\(?\b[hf][\s/-]*[hf](?:[\s/-]*x)?\b|\b(cdi|vie|charge|chargee|ingenieur|analyste|responsable|chef)\b/i;
+
 type Site = { id: string; company: string; ats: string; config: any };
+
+// Offre décrite dans une page carrières : JSON-LD « JobPosting » (norme Google for Jobs), sinon microdonnées (SuccessFactors),
+// sinon libellés Pays / Ville (Avature). Renvoie null si la page n'est pas une offre.
+export function lireFiche(html: string, titreLien = "", url = ""): Partial<Offer> | null {
+  html = html.replace(/<style\b[\s\S]*?<\/style>/gi, " ");
+  const textePage = () => strip(html.replace(/<(script|header|nav|footer)\b[\s\S]*?<\/\1>/gi, " ")).slice(0, 12000);
+  for (const m of html.matchAll(/<script[^>]*ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    if (!m[1].includes("JobPosting")) continue;
+    let d: any;
+    try { d = JSON.parse(m[1].replace(/[\u0000-\u001f]+/g, " ")); } catch { continue; }
+    const j = [d, d?.["@graph"]].flat().find((x: any) => x?.["@type"] === "JobPosting");
+    if (!j) continue;
+    const lieux = [j.jobLocation].flat().map((l: any) => [l?.address].flat()[0]).filter(Boolean);
+    const pays = (a: any) => String(a.addressCountry?.name ?? a.addressCountry ?? "");
+    // Offre sur plusieurs pays : on garde le lieu français s'il y en a un.
+    const a = lieux.find((x: any) => /^(fr|fra|france)$/i.test(pays(x))) ?? lieux[0];
+    const cc = a ? pays(a).replace(/^[a-z]{2}$/, (x) => x.toUpperCase()) : "";
+    const loc = a ? [...new Set([a.addressLocality, a.addressRegion, cc].map(strip).filter(Boolean))].join(", ") : null;
+    const desc = strip(j.description);
+    const ville = strip(a?.addressLocality);
+    return {
+      title: (ville ? strip(j.title).split(` - ${ville},`)[0] : strip(j.title)) || titreLien, location: loc, country: /^[A-Z]{2}$/.test(cc) ? cc : countryFromLocation(cc) ?? countryFromLocation(loc),
+      contract: contractFrom(`${j.title} ${[j.employmentType].flat().join(" ").replace(/_/g, " ")}`),
+      description: desc.length < 400 ? textePage() : desc, posted_at: j.datePosted && !isNaN(+new Date(j.datePosted)) ? new Date(j.datePosted).toISOString() : null,
+    };
+  }
+  const apres = (re: RegExp, n: number) => { const i = html.search(re); return i < 0 ? "" : html.slice(html.indexOf(">", i) + 1).slice(0, n); };
+  const meta = (p: string) => html.match(new RegExp(`itemprop="${p}"[^>]*content="([^"]*)"`, "i"))?.[1] ?? "";
+  const desc = apres(/<[a-z]+[^>]*itemprop="description"/i, 40000);
+  if (desc) {
+    const titre = strip(apres(/<[a-z]+[^>]*itemprop="title"/i, 400).split("</")[0]) || titreLien;
+    // SuccessFactors : l'adresse est « /job/Ville-Titre-du-poste-CodePostal/id/ » ; sans lieu sur la page, la ville est ce qui précède le titre.
+    let slug = "";
+    try { slug = decodeURIComponent(url.split("/job/")[1]?.split("/")[0] ?? "").replace(/-+/g, " "); } catch { /* adresse mal encodée */ }
+    const mot = titre.split(/[^\p{L}\p{N}]+/u)[0];
+    const ville = mot && slug.indexOf(` ${mot}`) > 0 ? slug.slice(0, slug.indexOf(` ${mot}`)) : "";
+    const cp = slug.match(/ (\d{5})$/)?.[1] ?? "";
+    const loc = strip(meta("streetAddress")) || [ville, cp].filter(Boolean).join(" ");
+    const cc = loc.match(/, ([A-Z]{2})(?:,|$)/)?.[1] ?? countryFromLocation(loc) ?? (cp && /lang="fr-FR"/i.test(html) ? "FR" : null);
+    const date = new Date(meta("datePosted"));
+    return {
+      title: titre, location: loc || null, country: cc, contract: contractFrom(titre),
+      description: strip(desc.split(/<(?:footer|form)\b|class="[^"]*(?:applylink|jobmarkets|similar-jobs)/i)[0]), posted_at: isNaN(+date) ? null : date.toISOString(),
+    };
+  }
+  const texte = textePage();
+  const lieu = texte.match(/\b(?:Pays|Country)\s+(.{2,40}?)\s+(?:Ville|City)\s+(.{2,40}?)\s+(?:Area|Lieu de travail|Workplace)/);
+  if (!lieu || !titreLien) return null;
+  return { title: titreLien, location: `${lieu[2]}, ${lieu[1]}`, country: countryFromLocation(lieu[1]), contract: contractFrom(titreLien), description: texte };
+}
+
+// Adresses d'offres trouvées dans un plan de site (<loc>) ou une page de résultats (<a href>) : { url, titre, date }.
+export function lireLiens(txt: string, base: string, motif: RegExp) {
+  const vus = new Map<string, { url: string; titre: string; date: string }>();
+  const mettre = (brut: string, titre: string, date = "") => {
+    let url: string;
+    try { url = new URL(decode(brut.trim()), base).href.split("#")[0]; } catch { return; }
+    if (!motif.test(url) || (vus.get(url)?.titre && !titre)) return;
+    let t = strip(titre);
+    if (!t) { // pas de texte : le titre est le plus long morceau de l'adresse
+      const long = new URL(url).pathname.split("/").sort((a, b) => b.length - a.length)[0] ?? "";
+      try { t = decodeURIComponent(long); } catch { t = long; }
+      t = t.replace(/\.html?$/, "").replace(/-+/g, " ").trim();
+    }
+    vus.set(url, { url, titre: t, date });
+  };
+  for (const m of txt.matchAll(/<url>([\s\S]*?)<\/url>/g)) mettre(m[1].match(/<loc>([^<]+)/)?.[1] ?? "", "", m[1].match(/<lastmod>([^<]+)/)?.[1]);
+  for (const m of txt.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]{0,400}?)<\/a>/g)) mettre(m[1], m[2]);
+  return [...vus.values()];
+}
 
 async function collectCareerSite(site: Site, push: (o: Offer) => void) {
   const c = site.config ?? {};
@@ -717,7 +793,9 @@ async function collectCareerSite(site: Site, push: (o: Offer) => void) {
     salary_text: null, description: null, posted_at: null, ...o,
   } as Offer);
   const add = (o: Offer) => { if (isRelevantTitle(o.title)) { o.country ??= countryFromLocation(o.location); push(o); } };
-  const worth = (t: string) => isRelevantTitle(t) && !QUICK_EXCLUDE.test(norm(t));
+  // « Data center » et « automaticien » = chantiers et usines, jamais un poste data.
+  const worth = (t: string) => isRelevantTitle(t) && !QUICK_EXCLUDE.test(norm(t)) && !/\bdata ?cent(er|re)s?\b|\bautomaticien|\bautomatismes?\b/.test(norm(t));
+  const recherches: string[] = c.search ?? ["data", "intelligence artificielle"];
 
   if (site.ats === "greenhouse") {
     const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${c.slug}/jobs?content=true`);
@@ -731,7 +809,7 @@ async function collectCareerSite(site: Site, push: (o: Offer) => void) {
     for (const j of (d?.jobs ?? []).filter((j: any) => worth(strip(j.title)))) add(base({ source_id: j.id, url: j.jobUrl, title: strip(j.title), location: j.location ?? null, contract: contractFrom(j.employmentType), remote: j.isRemote ? "remote" : null, description: strip(j.descriptionPlain), posted_at: j.publishedAt ?? null }));
   } else if (site.ats === "smartrecruiters") {
     for (const q of c.search ?? ["data", "AI"]) {
-      const d = await getJSON(`https://api.smartrecruiters.com/v1/companies/${c.slug}/postings?q=${encodeURIComponent(q)}&limit=100`);
+      const d = await getJSON(`https://api.smartrecruiters.com/v1/companies/${c.slug}/postings?q=${encodeURIComponent(q)}&limit=100${c.pays ? `&country=${c.pays}` : ""}`);
       const rel = (d?.content ?? []).filter((j: any) => worth(j.name)).slice(0, 25);
       await pool(rel, 4, async (j: any) => {
         const det = await getJSON(`https://api.smartrecruiters.com/v1/companies/${c.slug}/postings/${j.id}`).catch(() => null);
@@ -767,6 +845,68 @@ async function collectCareerSite(site: Site, push: (o: Offer) => void) {
         }));
       });
     }
+  } else if (site.ats === "jibe") {
+    // Sites carrières iCIMS / Jibe (AXA, Schneider, Publicis) : API JSON publique, annonce complète dans la liste.
+    for (const q of recherches) {
+      const d = await getJSON(`https://${c.host}/api/jobs?keywords=${encodeURIComponent(q)}&location=${encodeURIComponent(c.lieu ?? "France")}&limit=100&page=1`);
+      for (const { data: j } of (d?.jobs ?? []).filter((x: any) => worth(strip(x.data?.title)))) {
+        // Poste multi-pays : le lieu français est parfois dans additional_locations.
+        const l = [j, ...(j.additional_locations ?? [])].find((x: any) => x.country_code === "FR") ?? j;
+        add(base({
+          source_id: String(j.req_id ?? j.slug), url: `https://${c.host}/jobs/${j.slug}?lang=${j.language ?? "fr-fr"}`, title: strip(j.title),
+          location: [l.city, l.country].filter(Boolean).join(", ") || null, country: l.country_code ?? null,
+          contract: contractFrom(`${j.title} ${String(j.employment_type ?? "").replace(/_/g, " ")}`),
+          description: strip(`${j.description ?? ""} ${j.responsibilities ?? ""} ${j.qualifications ?? ""}`), posted_at: j.create_date ?? null, // posted_date est parfois en toutes lettres (« December 2, 2026 »)
+        }));
+      }
+    }
+  } else if (site.ats === "oracle") {
+    // Oracle Recruiting (Hermès, Legrand) : API publique du site candidat.
+    const api = `https://${c.host}/hcmRestApi/resources/latest`;
+    const vus = new Set<string>();
+    for (const q of recherches) {
+      const d = await getJSON(`${api}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=${c.site},limit=100,keyword=${encodeURIComponent(q)},sortBy=RELEVANCY`);
+      const rel = (d?.items?.[0]?.requisitionList ?? []).filter((j: any) => worth(j.Title) && !vus.has(j.Id))
+        .sort((a: any, b: any) => +(b.PrimaryLocationCountry === "FR") - +(a.PrimaryLocationCountry === "FR")).slice(0, 25);
+      rel.forEach((j: any) => vus.add(j.Id));
+      await pool(rel, 4, async (j: any) => {
+        const det = await getJSON(`${api}/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22${j.Id}%22,siteNumber=${c.site}`).catch(() => null);
+        const x = det?.items?.[0] ?? {};
+        add(base({
+          source_id: String(j.Id), url: `https://${c.host}/hcmUI/CandidateExperience/fr/sites/${c.site}/job/${j.Id}`, title: strip(j.Title),
+          location: j.PrimaryLocation ?? null, country: j.PrimaryLocationCountry ?? null, contract: contractFrom(`${j.Title} ${x.ContractType ?? ""}`),
+          description: strip(`${x.ExternalDescriptionStr ?? ""} ${x.ExternalResponsibilitiesStr ?? ""} ${x.ExternalQualificationsStr ?? ""}`), posted_at: j.PostedDate ?? null,
+        }));
+      });
+    }
+  } else if (site.ats === "capgemini") {
+    for (const q of recherches) {
+      const d = await getJSON(`https://cg-job-search-microservices.azurewebsites.net/api/job-search?page=1&size=100&country_code=fr-fr&search=${encodeURIComponent(q)}`);
+      for (const j of (d?.data ?? []).filter((j: any) => worth(strip(j.title)))) {
+        add(base({
+          source_id: String(j.ref ?? j.id), url: j.apply_job_url || null, title: strip(j.title), company: j.brand || site.company, location: j.location || null,
+          country: "FR", contract: contractFrom(j.contract_type), description: strip(j.description_stripped || j.description), posted_at: j.indexed_at || null,
+        }));
+      }
+    }
+  } else if (site.ats === "pages") {
+    // Pas d'API : plan de site ou page de résultats publics → liens d'offres (c.motif) → fiche.
+    // ponytail: 25 fiches max (les plus data et françaises d'abord, puis les plus récentes) ; monter c.max si un groupe publie beaucoup de data.
+    const motif = new RegExp(c.motif);
+    let liens: ReturnType<typeof lireLiens> = [];
+    for (const u of c.listes) {
+      const txt = await getHTML(u);
+      const sous = txt.includes("<sitemapindex") ? [...txt.matchAll(/<loc>\s*([^<\s]+)/g)].map((m) => decode(m[1])).slice(0, 10) : [];
+      if (!sous.length) liens.push(...lireLiens(txt, u, motif));
+      await pool(sous, 4, async (x) => { liens.push(...lireLiens(await getHTML(x), x, motif)); });
+    }
+    if (!liens.length) throw new Error("aucun lien d'offre trouvé (le site a changé ?)");
+    liens = [...new Map(liens.filter((l) => worth(l.titre)).map((l) => [l.url, l])).values()]
+      .sort((a, b) => rangTitre(b.titre) - rangTitre(a.titre) || b.date.localeCompare(a.date)).slice(0, c.max ?? 25);
+    await pool(liens, 4, async (l) => {
+      const f = lireFiche(await getHTML(l.url), l.titre, l.url);
+      if (f && worth(f.title ?? "")) add(base({ ...f, source_id: l.url, url: l.url, posted_at: f.posted_at ?? (l.date && !isNaN(+new Date(l.date)) ? new Date(l.date).toISOString() : null) }));
+    });
   } else {
     throw new Error(`ATS inconnu : ${site.ats}`);
   }
@@ -778,7 +918,7 @@ async function collectCareerSite(site: Site, push: (o: Offer) => void) {
 type Task = [string, (push: (o: Offer) => void) => Promise<void>, string | null];
 // Les sites carrières sont répartis en lots (un lot = une exécution séparée de la fonction),
 // sinon une seule exécution dépasse la mémoire / le CPU alloués quand il y a beaucoup de sites.
-const SITES_PAR_LOT = 10;
+const SITES_PAR_LOT = 6; // les sites lus page par page coûtent ~0,5 s de CPU chacun (limite : 2 s par exécution)
 async function nbLots(db: SupabaseClient) {
   const { count } = await db.from("career_sites").select("id", { count: "exact", head: true }).eq("enabled", true);
   return Math.max(1, Math.ceil((count ?? 0) / SITES_PAR_LOT));

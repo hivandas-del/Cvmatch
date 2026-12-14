@@ -35,9 +35,7 @@ const Ico = ({ d, size = 20, children }) => (
 export const IcoFleche = (p) => <Ico {...p} d="M5 12h14M13 6l6 6-6 6" />;
 const IcoProfil = (p) => <Ico {...p}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></Ico>;
 const IcoOffres = (p) => <Ico {...p}><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4" /></Ico>;
-const IcoAnalyse = (p) => <Ico {...p} d="M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-6" />;
 const IcoCV = (p) => <Ico {...p}><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6M8 13h8M8 17h5" /></Ico>;
-const IcoMessage = (p) => <Ico {...p} d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />;
 const IcoParler = (p) => <Ico {...p}><path d="M21 12a8 8 0 0 1-11.8 7L4 20.5l1.5-4.6A8 8 0 1 1 21 12z" /><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" strokeWidth="3" /></Ico>;
 const IcoMicro = (p) => <Ico {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></Ico>;
 const IcoSuivi = (p) => <Ico {...p}><path d="M9 11l3 3 8-8" /><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9" /></Ico>;
@@ -470,7 +468,7 @@ function Dashboard({ userId, email }) {
       if (texteCV) { setCv(texteCV); setCvNom("CV de ton profil"); }
     }
     if (!texteCV) { setErr("Ajoute d'abord ton CV dans Mon profil (icône en haut à droite)."); aller("profil"); return; }
-    if (!ann?.trim()) { setErr("L'annonce est vide : colle-la dans l'onglet Analyse."); aller("analyse"); return; }
+    if (!ann?.trim()) { setErr("L'annonce est vide : colle-la dans Mon CV → Analyser une annonce."); aller("analyse"); return; }
     try {
       const a = await creerAdaptation({ offer_id, entreprise: ent || null, poste: pos || null, annonce: ann, cv_text: texteCV });
       setAdaptations((l) => [a, ...l]);
@@ -565,13 +563,14 @@ function Dashboard({ userId, email }) {
     setBulles((b) => [...b.slice(0, -1), { texte: `${b.at(-1).texte.replace(/ Je cherche…$/, "")} → ${n} offre${n > 1 ? "s" : ""}.${n ? "" : " Retire un critère ou dis « tout effacer »."}` }]);
   }
 
+  // 3 entrées seulement ; Analyse et Messages sont des sous-pages de Mon CV et Suivi.
   const tabs = [
-    { id: "radar", label: "Offres", court: "Offres", Icon: IcoOffres },
-    { id: "analyse", label: "Analyse", court: "Analyse", Icon: IcoAnalyse },
-    { id: "refonte", label: "Refonte CV", court: "CV", Icon: IcoCV },
-    { id: "message", label: "Message", court: "Message", Icon: IcoMessage, n: aRelancer.length },
-    { id: "suivi", label: "Suivi", court: "Suivi", Icon: IcoSuivi, n: candidatures.length },
+    { id: "radar", label: "Offres", Icon: IcoOffres },
+    { id: "refonte", label: "Mon CV", Icon: IcoCV, pages: [["refonte", "CV adaptés"], ["analyse", "Analyser une annonce"]] },
+    { id: "suivi", label: "Suivi", Icon: IcoSuivi, n: aRelancer.length, pages: [["suivi", "Candidatures"], ["message", "Messages et relances", aRelancer.length]] },
   ];
+  const actif = (t) => t.id === tab || !!t.pages?.some(([id]) => id === tab);
+  const sousPages = tabs.find(actif)?.pages;
   const titrePage = (t, s) => (
     <div className="mb-6">
       <h1 className="m-0 text-[30px] sm:text-[40px] font-semibold tracking-[-0.04em] leading-none">{t}</h1>
@@ -587,9 +586,9 @@ function Dashboard({ userId, email }) {
           <button onClick={() => aller("radar")} className="md:w-48 text-left" aria-label="CVMatch, accueil"><Logo /></button>
           <nav aria-label="Principal" className="hidden md:flex mx-auto gap-1 p-1 rounded-2xl bg-white">
             {tabs.map((t) => (
-              <button key={t.id} onClick={() => aller(t.id)} aria-current={tab === t.id ? "page" : undefined}
-                className={`h-10 px-4 rounded-xl text-sm font-semibold transition flex items-center gap-2 ${tab === t.id ? "bg-ink text-white" : "text-stone-600 hover:text-ink"}`}>
-                {t.label}{t.n ? <span className={`text-[11px] px-1.5 rounded-full ${tab === t.id ? "bg-white/20" : "bg-stone-100"}`}>{t.n}</span> : null}
+              <button key={t.id} onClick={() => aller(t.id)} aria-current={actif(t) ? "page" : undefined}
+                className={`h-10 px-5 rounded-xl text-sm font-semibold transition flex items-center gap-2 ${actif(t) ? "bg-ink text-white" : "text-stone-600 hover:text-ink"}`}>
+                {t.label}{t.n ? <span title="À relancer" className={`text-[11px] px-1.5 rounded-full ${actif(t) ? "bg-white/20" : "bg-stone-100"}`}>{t.n}</span> : null}
               </button>
             ))}
           </nav>
@@ -619,6 +618,15 @@ function Dashboard({ userId, email }) {
 
       <main className="max-w-6xl mx-auto px-4 sm:px-8 pt-2">
         {err && <div role="alert" className="mb-5 px-4 py-3.5 rounded-xl bg-red-50 text-red-800 text-sm">{err}</div>}
+
+        {sousPages && (
+          <nav aria-label="Sous-pages" className="no-print mb-6 flex gap-5 border-b border-stone-200">
+            {sousPages.map(([id, l, n]) => (
+              <button key={id} type="button" onClick={() => aller(id)} aria-current={tab === id ? "page" : undefined}
+                className={`h-11 -mb-px border-b-2 text-sm font-semibold transition ${tab === id ? "border-ink text-ink" : "border-transparent text-stone-500 hover:text-ink"}`}>{l}{n ? ` (${n})` : ""}</button>
+            ))}
+          </nav>
+        )}
 
         {tab === "profil" && <Profil onAller={aller} onProfil={majProfil} email={email} />}
         {tab === "radar" && <Radar onSuivi={suivreDepuisRadar} onPourMoi={postulerPourMoi} directDe={directDe} onDirect={setDirect} commande={commande} onResultat={resultat} />}
@@ -744,7 +752,7 @@ function Dashboard({ userId, email }) {
               </div>
             </div>
             {filtrees.length === 0 ? (
-              <Vide>Aucune candidature. Ajoute une ligne ou « Suivre » depuis une offre.</Vide>
+              <Vide>Aucune candidature. Clique sur « Postuler » depuis une offre, ou ajoute une ligne.</Vide>
             ) : (<>
               {/* Mobile : une carte par candidature */}
               <ul className="md:hidden m-0 p-0 list-none flex flex-col gap-2.5">
@@ -821,11 +829,11 @@ function Dashboard({ userId, email }) {
       </button>
 
       {/* Barre d'onglets mobile, flottante */}
-      <nav aria-label="Principal" className="no-print md:hidden fixed z-30 left-3 right-[84px] bottom-[calc(12px+env(safe-area-inset-bottom))] h-16 p-1.5 rounded-full bg-ink/95 backdrop-blur shadow-xl shadow-black/25 grid grid-cols-5">
-        {tabs.map(({ id, court, Icon }) => (
-          <button key={id} onClick={() => aller(id)} aria-current={tab === id ? "page" : undefined}
-            className={`rounded-full flex flex-col items-center justify-center gap-0.5 text-[10.5px] transition ${tab === id ? "bg-white text-ink font-bold" : "text-white/60 font-medium hover:text-white"}`}>
-            <Icon size={19} />{court}
+      <nav aria-label="Principal" className="no-print md:hidden fixed z-30 left-3 right-[84px] bottom-[calc(12px+env(safe-area-inset-bottom))] h-16 p-1.5 rounded-full bg-ink/95 backdrop-blur shadow-xl shadow-black/25 grid grid-cols-3">
+        {tabs.map((t) => (
+          <button key={t.id} onClick={() => aller(t.id)} aria-current={actif(t) ? "page" : undefined}
+            className={`rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] transition ${actif(t) ? "bg-white text-ink font-bold" : "text-white/60 font-medium hover:text-white"}`}>
+            <t.Icon size={19} />{t.label}
           </button>
         ))}
       </nav>

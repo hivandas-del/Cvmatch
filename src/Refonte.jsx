@@ -287,7 +287,7 @@ export default function Refonte({ adaptations, courante, raisons, onChoisir, onR
   return (
     <div className="flex flex-col gap-5">
       <div className="no-print">
-        <h1 className="m-0 text-[30px] sm:text-[40px] font-semibold tracking-[-0.04em] leading-none">Refonte CV</h1>
+        <h1 className="m-0 text-[30px] sm:text-[40px] font-semibold tracking-[-0.04em] leading-none">CV adaptés</h1>
         <p className="mt-3 mb-0 text-[15px] text-stone-600">Ton CV complet réécrit pour l'offre par Claude, sans rien inventer.</p>
       </div>
 

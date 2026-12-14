@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   chargerOffres, chargerDescription, trouverContacts, compterExclues, majMatch, chargerJournal, chargerSites, ajouterSite, majSite, supprimerSite, appelRadar, chercherDansAnnonces,
 } from "./supabase";
-import { tonScore, LEGENDE } from "./ui";
+import { tonScore } from "./ui";
 import { classer, nomsAnnonce } from "./contacts";
 
 // ---------- utilitaires ----------
@@ -74,6 +74,7 @@ export function parseSiteUrl(raw) {
   if (h.endsWith("lever.co")) return parts[0] ? { ats: "lever", config: { slug: parts[0], ...(h.includes(".eu.") ? { eu: true } : {}) } } : null;
   if (h.endsWith("ashbyhq.com")) return parts[0] ? { ats: "ashby", config: { slug: parts[0] } } : null;
   if (h.endsWith("smartrecruiters.com")) return parts[0] ? { ats: "smartrecruiters", config: { slug: parts[0] } } : null;
+  if (h.endsWith("oraclecloud.com")) { const site = u.pathname.match(/\/sites\/([^/]+)/)?.[1]; return site ? { ats: "oracle", config: { host: h, site } } : null; }
   const wd = h.match(/^([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com$/);
   if (wd) {
     const p = parts.filter((x) => !/^[a-z]{2}-[a-z]{2}$/i.test(x));
@@ -99,11 +100,17 @@ function Groupe({ titre, children }) {
     </div>
   );
 }
-function PanneauFiltres({ f, setF, options, total, onFermer }) {
+function PanneauFiltres({ f, setF, vue, setVue, tri, setTri, options, total, onFermer }) {
   const bascule = (cle, v) => setF((x) => ({ ...x, [cle]: x[cle].includes(v) ? x[cle].filter((y) => y !== v) : [...x[cle], v] }));
   return (
     <div className="carte p-5 sm:p-6 flex flex-col gap-5">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-5">
+        <Groupe titre="Afficher">
+          {VUES.map(([v, l]) => <Puce key={v} actif={vue === v} onClick={() => setVue(v)}>{l}</Puce>)}
+        </Groupe>
+        <Groupe titre="Trier par">
+          {TRIS.map(([v, l]) => <Puce key={v} actif={tri === v} onClick={() => setTri(v)}>{l}</Puce>)}
+        </Groupe>
         <Groupe titre="Score minimum">
           {SEUILS.map(([v, l]) => <Puce key={v} actif={f.seuil === v} onClick={() => setF((x) => ({ ...x, seuil: v }))}>{l}</Puce>)}
         </Groupe>
@@ -113,25 +120,30 @@ function PanneauFiltres({ f, setF, options, total, onFermer }) {
         <Groupe titre="Contrat">
           {CONTRATS.map((c) => <Puce key={c} actif={f.contrats.includes(c)} onClick={() => bascule("contrats", c)}>{c === "—" ? "Non précisé" : c}</Puce>)}
         </Groupe>
-        <Groupe titre="Source">
-          {SOURCES.map(([v, l]) => <Puce key={v} actif={f.sources.includes(v)} onClick={() => bascule("sources", v)}>{l}</Puce>)}
-        </Groupe>
-        {options.secteurs.length > 0 && (
-          <Groupe titre="Type d'entreprise">
-            {options.secteurs.map(([v, n]) => <Puce key={v} actif={f.secteurs.includes(v)} onClick={() => bascule("secteurs", v)}>{v} <span className="opacity-50 font-normal">{n}</span></Puce>)}
-          </Groupe>
-        )}
-        <Groupe titre="Pays">
-          {options.pays.map(([v, n]) => <Puce key={v} actif={f.pays.includes(v)} onClick={() => bascule("pays", v)}>{nomPays(v)} <span className="opacity-50 font-normal">{n}</span></Puce>)}
-        </Groupe>
-        <Groupe titre="Note">
-          {NOTES.map(([v, l]) => <Puce key={v} actif={f.note === v} onClick={() => setF((x) => ({ ...x, note: v }))}>{l}</Puce>)}
-        </Groupe>
         <Groupe titre="Autres">
           <Puce actif={f.salaire} onClick={() => setF((x) => ({ ...x, salaire: !x.salaire }))}>Salaire affiché</Puce>
           <Puce actif={f.remote} onClick={() => setF((x) => ({ ...x, remote: !x.remote }))}>Remote</Puce>
         </Groupe>
       </div>
+      <details open={f.pays.length + f.secteurs.length + f.sources.length > 0 || f.note !== "toutes"}>
+        <summary className="cursor-pointer text-sm font-semibold text-stone-600 hover:text-ink">Pays, type d'entreprise, source, note</summary>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-5 pt-5">
+          <Groupe titre="Pays">
+            {options.pays.map(([v, n]) => <Puce key={v} actif={f.pays.includes(v)} onClick={() => bascule("pays", v)}>{nomPays(v)} <span className="opacity-50 font-normal">{n}</span></Puce>)}
+          </Groupe>
+          {options.secteurs.length > 0 && (
+            <Groupe titre="Type d'entreprise">
+              {options.secteurs.map(([v, n]) => <Puce key={v} actif={f.secteurs.includes(v)} onClick={() => bascule("secteurs", v)}>{v} <span className="opacity-50 font-normal">{n}</span></Puce>)}
+            </Groupe>
+          )}
+          <Groupe titre="Source">
+            {SOURCES.map(([v, l]) => <Puce key={v} actif={f.sources.includes(v)} onClick={() => bascule("sources", v)}>{l}</Puce>)}
+          </Groupe>
+          <Groupe titre="Note">
+            {NOTES.map(([v, l]) => <Puce key={v} actif={f.note === v} onClick={() => setF((x) => ({ ...x, note: v }))}>{l}</Puce>)}
+          </Groupe>
+        </div>
+      </details>
       <div className="flex gap-2 pt-1">
         <button type="button" onClick={() => setF(FILTRES_VIDES)} disabled={!nbActifs(f)} className="btn-gris btn-sm">Réinitialiser</button>
         <button type="button" onClick={onFermer} className="btn-noir btn-sm ml-auto">Voir {total} offre{total > 1 ? "s" : ""}</button>
@@ -202,16 +214,15 @@ function Puces({ r }) {
       {fraiche && <span className="puce bg-ink text-white font-semibold" title="Publiée il y a moins de 48 h">Tout frais · {ilYa(o.posted_at)}</span>}
       <span className="text-[13px] font-semibold" style={{ color: t.fg }}>{s == null ? "Pas encore notée" : t.label}</span>
       {r.piste && <span className="puce bg-stone-100 font-medium">{pisteLabel[r.piste]}</span>}
-      {o.contract && o.contract !== r.piste && <span className="puce bg-stone-100">{o.contract}</span>}
+      {o.contract && !(pisteLabel[r.piste] ?? "").startsWith(o.contract) && <span className="puce bg-stone-100">{o.contract}</span>}
       {sal && <span className="puce bg-stone-100">{sal}</span>}
       {o.remote && <span className="puce bg-stone-100">Remote</span>}
     </div>
   );
 }
 
-function OffreCard({ r, onOuvrir, onLike, onPostule, onPourMoi, onDirect, onIgnorer, onRestaurer, onLien }) {
+function OffreCard({ r, onOuvrir, onLike, onPourMoi, onDirect, onIgnorer, onRestaurer }) {
   const o = r.job_offers ?? {};
-  const [vientDePostuler, setVientDePostuler] = useState(false);
   const suivie = r.status === "ajoute";
   const raisons = Array.isArray(r.reasons) ? r.reasons : [];
   const resume = r.verdict || raisons[0];
@@ -235,24 +246,14 @@ function OffreCard({ r, onOuvrir, onLike, onPostule, onPourMoi, onDirect, onIgno
 
       {resume && <p className="m-0 text-[14.5px] leading-relaxed text-stone-700 line-clamp-3">{resume}</p>}
 
-      <div className="mt-auto flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-baseline gap-3 text-[12.5px] text-stone-500">
-          <span className="min-w-0 truncate">{o.source} · {ilYa(o.posted_at || r.created_at)}</span>
+      <div className="mt-auto flex flex-col gap-3">
+        <span className="text-[12.5px] text-stone-500 truncate">{o.source} · {ilYa(o.posted_at || r.created_at)}</span>
+        <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+          <div className="flex-1 min-w-0"><BoutonPostuler suivie={suivie} onDirect={onDirect} onPourMoi={onPourMoi} /></div>
           {r.status === "ignore"
-            ? <button onClick={onRestaurer} className="ml-auto shrink-0 hover:text-ink">Restaurer</button>
-            : <button onClick={onIgnorer} className="ml-auto shrink-0 hover:text-red-700">Pas pour moi</button>}
+            ? <button type="button" onClick={onRestaurer} className="btn-gris shrink-0">Restaurer</button>
+            : !suivie && <button type="button" onClick={onIgnorer} aria-label="Pas pour moi" title="Pas pour moi" className="btn-gris w-12 px-0 shrink-0 text-stone-500 hover:text-ink">✕</button>}
         </div>
-        <BoutonPostuler suivie={suivie} onDirect={onDirect} onPourMoi={onPourMoi} />
-        {vientDePostuler && !suivie && (
-          <div role="status" className="flex items-center gap-3 rounded-xl bg-stone-100 p-3 text-[13.5px]">
-            <span className="flex-1 min-w-0">Tu as postulé toi-même&nbsp;?</span>
-            <button onClick={async () => { await onPostule(); setVientDePostuler(false); }} className="btn-noir btn-sm shrink-0">J'ai postulé ✓</button>
-            <button onClick={() => setVientDePostuler(false)} aria-label="Pas encore" className="text-stone-500 hover:text-ink shrink-0 px-1">Pas encore</button>
-          </div>
-        )}
-        <a href={lienPostuler(o)} target="_blank" rel="noreferrer" onClick={(e) => { onLien(e); setVientDePostuler(true); }}
-          title={o.url ? "Ouvrir l'annonce d'origine" : "Lien direct indisponible : recherche de l'annonce"}
-          className="btn-gris btn-sm w-full">Voir l'annonce <span aria-hidden="true">↗</span></a>
       </div>
     </article>
   );
@@ -341,8 +342,9 @@ function ContactsTreg({ offerId, offre }) {
 }
 
 // ---------- fiche détail (clic sur une carte) ----------
-function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
+function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien, onPostule }) {
   const o = r.job_offers ?? {};
+  const [vientDePostuler, setVientDePostuler] = useState(false); // il a ouvert l'annonce : a-t-il postulé lui-même ?
   const raisons = Array.isArray(r.reasons) ? r.reasons : [];
   const emails = emailsDe(o.description);
   const noms = nomsAnnonce(o.description);
@@ -389,23 +391,26 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
                 <span key={n}>{i > 0 && ", "}<a href={rechLinkedIn(`${n} ${o.company ?? ""}`)} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">{n} ↗</a></span>))}
               </p>
             )}
-            <a href={/linkedin/i.test(o.source ?? "") && o.url ? o.url : `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent([o.title, o.company].filter(Boolean).join(" "))}`}
-              target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">
-              Qui a publié l'offre sur LinkedIn <span aria-hidden="true">↗</span></a>
-            <p className="m-0 -mt-1 text-[12.5px] text-stone-500">Sur l'offre LinkedIn, le bloc « équipe de recrutement » montre la personne qui gère le poste (quand l'entreprise l'affiche).</p>
-            {o.company && <ContactsTreg key={r.offer_id} offerId={r.offer_id} offre={o} />}
-            {o.company ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <a href={rechLinkedIn(`${ent} AND (recruteur OR recruiter OR "talent acquisition" OR RH OR HR)`)} target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">
-                  RH et recruteurs <span aria-hidden="true">↗</span></a>
-                <a href={rechLinkedIn(`${ent} AND (head OR manager OR director OR lead OR responsable) AND (data OR IA OR AI OR analytics)`)} target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">
-                  Managers data / IA <span aria-hidden="true">↗</span></a>
+            {o.company
+              ? <ContactsTreg key={r.offer_id} offerId={r.offer_id} offre={o} />
+              : <p className="m-0 text-[13.5px] text-stone-500">Entreprise non précisée : pas de recherche de contacts possible.</p>}
+            <details>
+              <summary className="cursor-pointer text-[13.5px] font-semibold text-stone-600 hover:text-ink">Chercher sur LinkedIn</summary>
+              <div className="flex flex-col gap-2 pt-2.5">
+                <a href={/linkedin/i.test(o.source ?? "") && o.url ? o.url : `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent([o.title, o.company].filter(Boolean).join(" "))}`}
+                  target="_blank" rel="noreferrer" title="Sur l'offre LinkedIn, le bloc « équipe de recrutement » montre qui gère le poste (quand l'entreprise l'affiche)" className="btn-gris btn-sm justify-between">
+                  Qui a publié l'offre <span aria-hidden="true">↗</span></a>
+                {o.company && (<>
+                  <a href={rechLinkedIn(`${ent} AND (recruteur OR recruiter OR "talent acquisition" OR RH OR HR)`)} target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">
+                    RH et recruteurs <span aria-hidden="true">↗</span></a>
+                  <a href={rechLinkedIn(`${ent} AND (head OR manager OR director OR lead OR responsable) AND (data OR IA OR AI OR analytics)`)} target="_blank" rel="noreferrer" className="btn-gris btn-sm justify-between">
+                    Managers data / IA <span aria-hidden="true">↗</span></a>
+                </>)}
               </div>
-            ) : <p className="m-0 text-[13.5px] text-stone-500">Entreprise non précisée : pas de recherche de contacts possible.</p>}
+            </details>
             {emails.length > 0 && (
               <p className="m-0 text-[13.5px] text-stone-700">Dans l'annonce : {emails.map((m, i) => <span key={m}>{i > 0 && ", "}<a href={`mailto:${m}`} className="underline underline-offset-2">{m}</a></span>)}</p>
             )}
-            <p className="m-0 text-[12.5px] text-stone-500">Ouvre la recherche de personnes LinkedIn sur l'entreprise (connecté à ton compte).</p>
           </section>
 
           <section className="flex flex-col gap-2">
@@ -418,8 +423,16 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
           </section>
         </div>
 
+        {vientDePostuler && r.status !== "ajoute" && (
+          <div role="status" className="flex items-center gap-3 px-4 sm:px-7 py-3 border-t border-stone-100 bg-stone-50 text-[13.5px]">
+            <span className="flex-1 min-w-0">Tu as postulé toi-même&nbsp;?</span>
+            <button type="button" onClick={() => setVientDePostuler(false)} className="text-stone-500 hover:text-ink shrink-0 px-1">Pas encore</button>
+            <button type="button" onClick={async () => { await onPostule(); setVientDePostuler(false); }} className="btn-noir btn-sm shrink-0">J'ai postulé ✓</button>
+          </div>
+        )}
         <div className="p-4 sm:px-7 border-t border-stone-100 grid grid-cols-2 gap-2 bg-white">
-          <a href={lienPostuler(o)} target="_blank" rel="noreferrer" onClick={onLien} className="btn-gris">Voir l'annonce <span aria-hidden="true">↗</span></a>
+          <a href={lienPostuler(o)} target="_blank" rel="noreferrer" onClick={(e) => { onLien(e); setVientDePostuler(true); }}
+            title={o.url ? "Ouvrir l'annonce d'origine" : "Lien direct indisponible : recherche de l'annonce"} className="btn-gris">Voir l'annonce <span aria-hidden="true">↗</span></a>
           <BoutonPostuler suivie={r.status === "ajoute"} onDirect={onDirect} onPourMoi={onPourMoi} />
         </div>
       </div>
@@ -429,10 +442,49 @@ function FicheOffre({ r, onFermer, onLike, onPourMoi, onDirect, onLien }) {
 
 // ---------- mode swipe : une carte à la fois, à droite = Postuler, à gauche = Pas pour moi ----------
 const SEUIL_SWIPE = 110;
+const PILE = 4; // cartes visibles : celle du dessus + 3 derrière
+const BORD = 30; // px qui dépassent en haut de chaque carte de derrière (sa note et son titre)
+// Recto d'une carte de la pile. `complet` = avec le texte de l'annonce (inutile pour celles du fond, dont on ne voit que le bord).
+function RectoSwipe({ r, complet, onLike, onOuvrir }) {
+  const o = r.job_offers ?? {};
+  const raisons = Array.isArray(r.reasons) ? r.reasons : [];
+  return (<>
+    <div className="p-5 pb-4 flex flex-col gap-3.5 border-b border-stone-100">
+      <div className="flex gap-3.5">
+        <Pastille r={r} />
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 text-[18px] font-semibold leading-snug tracking-[-0.01em] break-words line-clamp-3">{o.title}</h2>
+          <p className="m-0 mt-0.5 text-sm text-stone-600 truncate">{o.company || "Entreprise non précisée"}{o.location && ` · ${o.location}`}</p>
+        </div>
+        <Coeur actif={r.liked} onClick={onLike} />
+      </div>
+      <Puces r={r} />
+    </div>
+    {complet && (
+      <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-5 flex flex-col gap-4">
+        {(r.verdict || raisons.length > 0) && (
+          <div className="flex flex-col gap-1.5">
+            {r.verdict && <p className="m-0 text-[14.5px] leading-relaxed text-stone-700">{r.verdict}</p>}
+            {raisons.slice(0, 4).map((x, i) => <p key={i} className="m-0 text-[13.5px] text-stone-600 flex gap-2"><span className="text-stone-400">→</span><span>{x}</span></p>)}
+          </div>
+        )}
+        <div className="flex flex-col gap-1.5">
+          <h3 className="m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500">L'annonce</h3>
+          {o.description === undefined
+            ? <p className="m-0 text-[13.5px] text-stone-500">Chargement de l'annonce…</p>
+            : o.description
+              ? <div className="text-[14px] leading-relaxed text-stone-700 whitespace-pre-line break-words">{o.description}</div>
+              : <p className="m-0 text-[13.5px] text-stone-500">Pas de texte récupéré pour cette annonce.</p>}
+        </div>
+        <button type="button" onClick={onOuvrir} className="btn-gris btn-sm shrink-0">Fiche complète, contacts et lien</button>
+      </div>
+    )}
+  </>);
+}
 function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
   const [passees, setPassees] = useState(() => new Set());
   const [dx, setDx] = useState(0);
-  const [sortie, setSortie] = useState(0); // -1 ou 1 pendant que la carte part
+  const [sortie, setSortie] = useState(null); // pendant que la carte part : 1 = postuler, -1 = pas pour moi, 0 = plus tard
   const [attente, setAttente] = useState(null); // dernière action, annulable 7 s
   const debut = useRef(null);
   const attenteRef = useRef(null);
@@ -458,14 +510,14 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
     setPassees((p) => { const n = new Set(p); n.delete(a.r.offer_id); return n; });
   };
   function partir(dir) {
-    if (!r || sortie) return;
+    if (!r || sortie != null) return;
     vider();
-    setSortie(dir || 1);
+    setSortie(dir);
     setTimeout(() => {
       if (dir) { const a = { r, dir, timer: setTimeout(vider, 7000) }; attenteRef.current = a; setAttente(a); }
       setPassees((p) => new Set(p).add(r.offer_id));
-      setSortie(0); setDx(0);
-    }, 200);
+      setSortie(null); setDx(0);
+    }, 220);
   }
   useEffect(() => {
     const k = (e) => {
@@ -508,54 +560,43 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
     </div>
   );
 
-  const o = r.job_offers ?? {};
-  const raisons = Array.isArray(r.reasons) ? r.reasons : [];
-  const a = actions(r);
-  const rot = sortie ? sortie * 14 : dx / 24;
+  // Plus la carte du dessus s'éloigne, plus celles de derrière avancent vers leur nouvelle place.
+  const avance = sortie != null ? 1 : Math.min(1, Math.abs(dx) / (SEUIL_SWIPE * 2));
+  const devant = sortie == null ? `translateX(${dx}px) rotate(${dx / 24}deg)` : sortie ? `translateX(${sortie * 130}%) rotate(${sortie * 14}deg)` : "translateY(-115%)";
+  const derriere = (i) => { const p = i - avance; return `translateY(${-p * BORD}px) scale(${1 - p * 0.045})`; };
   return (
-    <div className="flex flex-col items-center gap-4">
-      <div className="relative w-full max-w-xl h-[66dvh] min-h-[440px] max-h-[720px]">
-        {suivante && <div aria-hidden="true" className="absolute inset-0 carte translate-y-3 scale-[0.95] opacity-60" />}
-        <article key={r.offer_id} onPointerDown={bas} onPointerMove={bouge} onPointerUp={lache} onPointerCancel={() => { debut.current = null; setDx(0); }}
-          aria-label={`${o.title} chez ${o.company || "entreprise non précisée"}`}
-          style={{ transform: `translateX(${sortie ? `${sortie * 130}%` : `${dx}px`}) rotate(${rot}deg)`, transition: glisse ? "none" : "transform .2s ease-out" }}
-          className="absolute inset-0 carte shadow-xl shadow-black/5 flex flex-col overflow-hidden select-none touch-pan-y cursor-grab active:cursor-grabbing motion-reduce:transition-none">
-          <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, dx / SEUIL_SWIPE)) }}
-            className="pointer-events-none absolute z-10 top-6 left-5 -rotate-12 px-3 py-1.5 rounded-lg bg-ink text-white text-[15px] font-bold uppercase tracking-wider">Postuler</span>
-          <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, -dx / SEUIL_SWIPE)) }}
-            className="pointer-events-none absolute z-10 top-6 right-5 rotate-12 px-3 py-1.5 rounded-lg bg-white border-2 border-ink text-ink text-[15px] font-bold uppercase tracking-wider">Pas pour moi</span>
-          <div className="p-5 pb-4 flex flex-col gap-3.5 border-b border-stone-100">
-            <div className="flex gap-3.5">
-              <Pastille r={r} />
-              <div className="min-w-0 flex-1">
-                <h2 className="m-0 text-[18px] font-semibold leading-snug tracking-[-0.01em] break-words line-clamp-3">{o.title}</h2>
-                <p className="m-0 mt-0.5 text-sm text-stone-600 truncate">{o.company || "Entreprise non précisée"}{o.location && ` · ${o.location}`}</p>
-              </div>
-              <Coeur actif={r.liked} onClick={a.onLike} />
-            </div>
-            <Puces r={r} />
-          </div>
-          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-5 flex flex-col gap-4">
-            {(r.verdict || raisons.length > 0) && (
-              <div className="flex flex-col gap-1.5">
-                {r.verdict && <p className="m-0 text-[14.5px] leading-relaxed text-stone-700">{r.verdict}</p>}
-                {raisons.slice(0, 4).map((x, i) => <p key={i} className="m-0 text-[13.5px] text-stone-600 flex gap-2"><span className="text-stone-400">→</span><span>{x}</span></p>)}
-              </div>
-            )}
-            <div className="flex flex-col gap-1.5">
-              <h3 className="m-0 text-[12px] font-semibold uppercase tracking-[0.08em] text-stone-500">L'annonce</h3>
-              {o.description === undefined
-                ? <p className="m-0 text-[13.5px] text-stone-500">Chargement de l'annonce…</p>
-                : o.description
-                  ? <div className="text-[14px] leading-relaxed text-stone-700 whitespace-pre-line break-words">{o.description}</div>
-                  : <p className="m-0 text-[13.5px] text-stone-500">Pas de texte récupéré pour cette annonce.</p>}
-            </div>
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => onOuvrir(r)} className="btn-gris btn-sm flex-1">Fiche complète</button>
-              <a href={lienPostuler(o)} target="_blank" rel="noreferrer" draggable={false} onClick={a.onLien} className="btn-gris btn-sm flex-1">Voir l'annonce <span aria-hidden="true">↗</span></a>
-            </div>
-          </div>
-        </article>
+    <div className="flex flex-col items-center gap-4 overflow-x-clip -mx-4 px-4">
+      {/* Marge du haut = bords des cartes de derrière ; la hauteur laisse les boutons visibles sans défiler. */}
+      <div className="relative w-full max-w-xl h-[calc(100dvh-490px)] md:h-[calc(100dvh-430px)] min-h-[350px] max-h-[720px]" style={{ marginTop: BORD * Math.min(PILE - 1, reste.length - 1) }}>
+        {reste.slice(0, PILE).map((x, i) => {
+          const dessus = i === 0;
+          const op = x.job_offers ?? {};
+          return (
+            <article key={x.offer_id} {...(dessus
+              ? { onPointerDown: bas, onPointerMove: bouge, onPointerUp: lache, onPointerCancel: () => { debut.current = null; setDx(0); }, "aria-label": `${op.title} chez ${op.company || "entreprise non précisée"}` }
+              : { "aria-hidden": true, inert: "" })}
+              style={{ zIndex: PILE - i, transform: dessus ? devant : derriere(i), transformOrigin: dessus ? "center" : "top", transition: glisse ? "none" : "transform .22s ease-out" }}
+              className={`absolute inset-0 carte border border-stone-200 flex flex-col overflow-hidden select-none motion-reduce:transition-none ${dessus ? "shadow-2xl shadow-black/15 touch-pan-y cursor-grab active:cursor-grabbing" : "shadow-lg shadow-black/10"}`}>
+              {dessus && (<>
+                <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, dx / SEUIL_SWIPE)) }}
+                  className="pointer-events-none absolute z-10 top-6 left-5 -rotate-12 px-3 py-1.5 rounded-lg bg-ink text-white text-[15px] font-bold uppercase tracking-wider">Postuler</span>
+                <span aria-hidden="true" style={{ opacity: Math.max(0, Math.min(1, -dx / SEUIL_SWIPE)) }}
+                  className="pointer-events-none absolute z-10 top-6 right-5 rotate-12 px-3 py-1.5 rounded-lg bg-white border-2 border-ink text-ink text-[15px] font-bold uppercase tracking-wider">Pas pour moi</span>
+              </>)}
+              <RectoSwipe r={x} complet={i < 2} onLike={actions(x).onLike} onOuvrir={() => onOuvrir(x)} />
+              {/* Cartes de derrière : un bandeau avec la note et le titre, qui s'efface quand la carte arrive devant */}
+              {!dessus && (
+                <span className="pointer-events-none absolute inset-0 bg-white px-5" style={{ opacity: Math.min(1, i - avance), transition: glisse ? "none" : "opacity .22s ease-out" }}>
+                  <span className="h-[30px] flex items-center gap-2.5 min-w-0 text-[13px]">
+                    <span className="font-bold tabular-nums shrink-0" style={{ color: tonScore(scoreOf(x)).fg }}>{scoreOf(x) ?? "—"}</span>
+                    <span className="font-semibold truncate">{op.title}</span>
+                    <span className="text-stone-500 truncate shrink-[3] hidden sm:inline">{op.company}</span>
+                  </span>
+                </span>
+              )}
+            </article>
+          );
+        })}
       </div>
       <div className="flex items-center justify-center gap-3">
         <button type="button" onClick={() => partir(-1)} aria-label="Pas pour moi" title="Pas pour moi (flèche gauche)"
@@ -572,7 +613,7 @@ function Swipe({ liste, actions, onIgnorer, onCharger, onOuvrir }) {
 }
 
 // ---------- sources & sites carrières ----------
-function Sources({ journal, sites, setSites, setMsg }) {
+function Sources({ journal, sites, setSites, setMsg, exclues }) {
   const [url, setUrl] = useState("");
   const [nom, setNom] = useState("");
   const [test, setTest] = useState(null);
@@ -610,7 +651,7 @@ function Sources({ journal, sites, setSites, setMsg }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-3">
       <div className="lg:col-span-2 carte p-5 min-w-0">
-        <p className="m-0 text-[15px] font-semibold">Agrégateurs</p>
+        <p className="m-0 text-[15px] font-semibold">Agrégateurs <span className="text-stone-500 font-normal">· {exclues} offre{exclues > 1 ? "s" : ""} écartée{exclues > 1 ? "s" : ""} automatiquement</span></p>
         <p className="mt-1 mb-4 text-[13px] text-stone-600">France Travail, Adzuna, Google for Jobs via JSearch, les VIE de Business France, et les job boards Welcome to the Jungle, LinkedIn, HelloWork et Jobijoba, et à l'étranger jobs.ch, jobup.ch, Job-Room (Suisse), Jobs.lu, Actiris, ictjob (Belgique), MyCareersFuture (Singapour), Himalayas et Jobicy (télétravail) (toutes les 4 h).</p>
         <ul className="m-0 p-0 list-none flex flex-col gap-2.5">
           {API_SOURCES.map((s) => {
@@ -634,7 +675,7 @@ function Sources({ journal, sites, setSites, setMsg }) {
 
       <div className="lg:col-span-3 carte p-5 min-w-0">
         <p className="m-0 text-[15px] font-semibold">Sites carrières surveillés <span className="text-stone-500 font-normal">· {sites.filter((s) => s.enabled).length}</span></p>
-        <p className="mt-1 mb-4 text-[13px] text-stone-600">Colle l'URL de la page offres d'une entreprise (Workday, Greenhouse, Lever, Ashby, SmartRecruiters).</p>
+        <p className="mt-1 mb-4 text-[13px] text-stone-600">Colle l'URL de la page offres d'une entreprise (Workday, Greenhouse, Lever, Ashby, SmartRecruiters, Oracle).</p>
         <div className="flex flex-col gap-2">
           <input aria-label="URL de la page carrières" value={url} onChange={(e) => { setUrl(e.target.value); setTest(null); }} placeholder="https://boite.wd3.myworkdayjobs.com/fr-FR/Careers" className="champ h-11 text-sm" />
           <div className="flex gap-2">
@@ -671,8 +712,6 @@ function Sources({ journal, sites, setSites, setMsg }) {
 }
 
 // ---------- onglet principal ----------
-const selectCls = "h-11 order-1 sm:order-none basis-[calc(50%-4px)] sm:basis-auto flex-1 sm:flex-none min-w-0 px-3 rounded-xl bg-white text-sm font-semibold cursor-pointer outline-none";
-
 const CLE_MODE = "cvmatch.mode";
 export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande, onResultat }) {
   const [rows, setRows] = useState([]);
@@ -691,6 +730,7 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
   const [fiche, setFiche] = useState(null);
   const [nb, setNb] = useState(30);
   const [voirSources, setVoirSources] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState(() => localStorage.getItem(CLE_MODE) || "liste");
   const [idsMots, setIdsMots] = useState(null); // offres dont l'annonce contient les mots de l'assistant (null = en cours)
   const [enAttente, setEnAttente] = useState(null); // commande de l'assistant appliquée, en attente du résultat
@@ -827,6 +867,8 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
     setEnAttente(null);
   }, [enAttente, charge, motsEnCours, filtrees.length]); // eslint-disable-line
   const actifs = nbActifs(f);
+  // « Tout effacer » remet aussi la vue, sinon on croit avoir tout enlevé alors qu'on regarde encore les ignorées.
+  const effacer = () => { setF(FILTRES_VIDES); setVue("a_voir"); };
   // Actions communes à la carte et à la fiche.
   const actions = (r) => ({
     onLike: () => aimer(r),
@@ -837,95 +879,88 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
       catch { setMsg("Mise en file impossible (CV du profil ou annonce manquants ?)."); }
     },
     onDirect: directDe(r.offer_id) && (() => onDirect(directDe(r.offer_id))),
+    onPostule: async () => { try { await onSuivi(r, "Envoyée"); await statut(r, "ajoute"); setMsg("Candidature ajoutée au suivi (Envoyée)."); } catch { setMsg("Ajout au suivi impossible."); } },
   });
   const rFiche = fiche && rows.find((r) => r.offer_id === fiche);
 
   const actives = rows.filter((r) => ["nouveau", "vu"].includes(r.status));
   const nouvelles = rows.filter((r) => r.status === "nouveau").length;
-  const sourcesActives = new Set(journal.filter((j) => !j.error && j.fetched > 0).map((j) => j.source)).size;
   const parPiste = (p) => actives.filter((r) => p === "all" || r.piste === p).length;
   const derniere = journal[0]?.started_at;
-  const pl = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className={`flex flex-col ${mode === "swipe" ? "gap-4" : "gap-6"}`}>
       {/* En-tête */}
-      <div className="flex flex-col lg:flex-row lg:items-end gap-5 pt-2">
-        <div className="flex-1 min-w-0">
-          <h1 className="m-0 text-[32px] sm:text-[48px] font-semibold tracking-[-0.04em] leading-[1.02]">
-            {charge ? "Chargement des offres…" : <>
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-4 pt-2">
+        <div className={`flex-1 ${mode === "swipe" ? "min-w-0 self-center" : "min-w-[260px]"}`}>
+          <h1 className={`m-0 font-semibold tracking-[-0.04em] leading-[1.02] ${mode === "swipe" ? "text-[24px] sm:text-[32px]" : "text-[32px] sm:text-[48px]"}`}>
+            {mode === "swipe" && !charge ? `${actives.length} à regarder` : charge ? "Chargement des offres…" : <>
               {nouvelles} nouvelle{nouvelles > 1 ? "s" : ""} offre{nouvelles > 1 ? "s" : ""}.<br />
               <span className="text-stone-500">{actives.length} à regarder.</span>
             </>}
           </h1>
-          <p className="mt-4 mb-0 text-sm text-stone-600">
-            {derniere ? `Dernière collecte ${ilYa(derniere)} · ${pl(sourcesActives, "source")} active${sourcesActives > 1 ? "s" : ""}` : "Aucune collecte pour l'instant"} · {pl(exclues, "offre")} écartée{exclues > 1 ? "s" : ""} automatiquement
+          <p className={`mb-0 text-sm text-stone-600 ${mode === "swipe" ? "mt-1.5 hidden sm:block" : "mt-3"}`}>
+            {derniere ? `Dernière collecte ${ilYa(derniere)}` : "Aucune collecte pour l'instant"}{" · "}
+            <button type="button" onClick={() => lancer("refresh")} disabled={!!busy} className="font-semibold text-ink underline underline-offset-[3px] disabled:no-underline disabled:text-stone-500">
+              {busy === "refresh" ? "recherche en cours…" : busy ? "scan des sites…" : "Actualiser"}</button>
           </p>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] text-stone-600">
-            {LEGENDE.map((l) => <span key={l.texte} className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: l.trait }} />{l.texte}</span>)}
-          </div>
         </div>
-        <div className="flex flex-wrap gap-2 shrink-0">
-          <button onClick={() => lancer("refresh")} disabled={!!busy} className="btn-noir">{busy === "refresh" ? "Recherche en cours…" : "Actualiser"}</button>
-          <button onClick={() => lancer("collect_sites")} disabled={!!busy} className="btn-blanc">{busy === "collect_sites" ? "Scan des sites…" : "Scanner les sites carrières"}</button>
+        <div role="group" aria-label="Affichage" className={`h-12 p-1 shrink-0 rounded-2xl bg-white flex sm:w-auto ${mode === "swipe" ? "" : "w-full"}`}>
+          {[["liste", "Liste"], ["swipe", "Swipe"]].map(([v, l]) => (
+            <button key={v} type="button" onClick={() => setMode(v)} aria-pressed={mode === v}
+              className={`flex-1 sm:flex-none px-5 rounded-xl text-sm font-semibold transition ${mode === v ? "bg-ink text-white" : "text-stone-600 hover:text-ink"}`}>{l}</button>
+          ))}
         </div>
       </div>
 
       {msg && <div role="status" className="px-4 py-3.5 rounded-xl bg-white text-sm">{msg}</div>}
 
-      {/* Filtres */}
-      <div className="flex flex-col gap-3">
-        <div className="flex gap-1.5 overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap">
-          {PISTES.map(([id, label]) => (
-            <button key={id} onClick={() => { setPiste(id); setNb(30); }} aria-pressed={piste === id}
-              className={`h-10 px-4 shrink-0 rounded-full text-sm font-semibold transition ${piste === id ? "bg-ink text-white" : "bg-white text-stone-700 hover:text-ink"}`}>
-              {label} <span className={piste === id ? "text-white/60" : "text-stone-400"}>{parPiste(id)}</span>
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" placeholder="Rechercher un titre, une entreprise, une ville…"
-            className="h-11 basis-full sm:basis-auto sm:flex-1 min-w-0 px-4 rounded-xl bg-white text-sm outline-none border border-transparent focus:border-ink" />
-          <button onClick={() => setVoirFiltres((v) => !v)} aria-expanded={voirFiltres}
-            className={`h-11 px-4 shrink-0 rounded-xl text-sm font-semibold transition inline-flex items-center gap-2 ${voirFiltres ? "bg-ink text-white" : "bg-white hover:text-ink text-stone-700"}`}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
-            Filtres
-            {actifs > 0 && <span className={`min-w-5 h-5 px-1.5 rounded-full text-[11.5px] leading-5 text-center ${voirFiltres ? "bg-white text-ink" : "bg-ink text-white"}`}>{actifs}</span>}
-          </button>
-          <div role="group" aria-label="Affichage" className="h-11 p-1 shrink-0 rounded-xl bg-white flex">
-            {[["liste", "Liste"], ["swipe", "Swipe"]].map(([v, l]) => (
-              <button key={v} type="button" onClick={() => setMode(v)} aria-pressed={mode === v}
-                className={`px-3 rounded-lg text-sm font-semibold transition ${mode === v ? "bg-ink text-white" : "text-stone-600 hover:text-ink"}`}>{l}</button>
-            ))}
-          </div>
-          <select aria-label="Trier par" value={tri} onChange={(e) => setTri(e.target.value)} className={selectCls}>
-            {TRIS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-          <select aria-label="Vue" value={vue} onChange={(e) => setVue(e.target.value)} className={selectCls}>
-            {VUES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-          <button onClick={() => setVoirSources((v) => !v)} aria-expanded={voirSources}
-            className={`h-11 px-4 shrink-0 rounded-xl text-sm font-semibold transition ${voirSources ? "bg-ink text-white" : "bg-white hover:text-ink text-stone-700"}`}>
-            Sources<span className="hidden sm:inline"> &amp; sites</span>
-          </button>
+      {/* Une seule barre : chercher, piste, likées, filtres, et le reste dans « ⋯ » */}
+      <div className="flex flex-wrap gap-2 items-center">
+        <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" placeholder="Rechercher un titre, une entreprise, une ville…"
+          className={`h-11 basis-full sm:basis-auto sm:flex-1 min-w-0 px-4 rounded-xl bg-white text-sm outline-none border border-transparent focus:border-ink ${mode === "swipe" && !q ? "hidden sm:block" : ""}`} />
+        <select aria-label="Type de poste" value={piste} onChange={(e) => { setPiste(e.target.value); setNb(30); }}
+          className="h-11 flex-1 sm:flex-none min-w-0 px-3 rounded-xl bg-white text-sm font-semibold cursor-pointer outline-none">
+          {PISTES.map(([v, l]) => <option key={v} value={v}>{l} ({parPiste(v)})</option>)}
+        </select>
+        <button type="button" onClick={() => setVue((v) => (v === "likees" ? "a_voir" : "likees"))} aria-pressed={vue === "likees"} aria-label="Mes offres likées" title="Mes offres likées"
+          className={`w-11 h-11 shrink-0 rounded-xl text-lg transition ${vue === "likees" ? "bg-ink text-white" : "bg-white text-stone-700 hover:text-ink"}`}>♥</button>
+        <button type="button" onClick={() => setVoirFiltres((v) => !v)} aria-expanded={voirFiltres}
+          className={`h-11 px-4 shrink-0 rounded-xl text-sm font-semibold transition inline-flex items-center gap-2 ${voirFiltres ? "bg-ink text-white" : "bg-white hover:text-ink text-stone-700"}`}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+          Filtres
+          {actifs > 0 && <span className={`min-w-5 h-5 px-1.5 rounded-full text-[11.5px] leading-5 text-center ${voirFiltres ? "bg-white text-ink" : "bg-ink text-white"}`}>{actifs}</span>}
+        </button>
+        <div className="relative shrink-0" onKeyDown={(e) => e.key === "Escape" && setMenu(false)}>
+          <button type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-haspopup="menu" aria-label="Plus d'actions" title="Plus d'actions"
+            className={`w-11 h-11 rounded-xl text-lg font-bold transition ${menu || voirSources ? "bg-ink text-white" : "bg-white text-stone-700 hover:text-ink"}`}>⋯</button>
+          {menu && (<>
+            <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />
+            <div role="menu" className="absolute right-0 top-12 w-64 carte p-2 shadow-lg z-40">
+              {[[voirSources ? "Fermer les sources" : "Sources et sites carrières", () => setVoirSources((v) => !v)], ["Scanner les sites carrières", () => lancer("collect_sites")]].map(([l, fn], i) => (
+                <button key={i} type="button" role="menuitem" disabled={i === 1 && !!busy} onClick={() => { setMenu(false); fn(); }}
+                  className="w-full text-left px-3 h-11 rounded-xl text-sm font-semibold hover:bg-stone-100 disabled:opacity-40">{l}</button>
+              ))}
+            </div>
+          </>)}
         </div>
       </div>
 
-      {voirFiltres && <PanneauFiltres f={f} setF={setF} options={options} total={filtrees.length} onFermer={() => setVoirFiltres(false)} />}
-      {!voirFiltres && actifs > 0 && (
+      {voirFiltres && <PanneauFiltres f={f} setF={setF} vue={vue} setVue={setVue} tri={tri} setTri={setTri} options={options} total={filtrees.length} onFermer={() => setVoirFiltres(false)} />}
+      {!voirFiltres && (actifs > 0 || vue !== "a_voir") && (
         <div className="flex flex-wrap items-center gap-2 -mt-2 text-[13px] text-stone-600">
-          <span>{motsEnCours ? "Recherche dans les annonces…" : `${filtrees.length} offre${filtrees.length > 1 ? "s" : ""} sur ${base.length} avec ${actifs} filtre${actifs > 1 ? "s" : ""}`}</span>
+          <span>{motsEnCours ? "Recherche dans les annonces…" : `${vue !== "a_voir" ? `${VUES.find(([v]) => v === vue)?.[1]} : ` : ""}${filtrees.length} offre${filtrees.length > 1 ? "s" : ""}${actifs ? ` sur ${base.length} avec ${actifs} filtre${actifs > 1 ? "s" : ""}` : ""}`}</span>
           {f.mots?.length > 0 && (
             <span className="puce bg-white text-ink font-medium gap-1.5">Annonce contient {texteMots(f.mots)}
               <button type="button" onClick={() => setF((x) => ({ ...x, mots: [] }))} aria-label="Retirer les mots" className="text-stone-500 hover:text-ink">✕</button></span>
           )}
-          <button onClick={() => setF(FILTRES_VIDES)} className="underline underline-offset-2 hover:text-ink">tout effacer</button>
+          <button onClick={effacer} className="underline underline-offset-2 hover:text-ink">tout effacer</button>
         </div>
       )}
 
       {rFiche && <FicheOffre r={rFiche} {...actions(rFiche)} onFermer={() => setFiche(null)} />}
 
-      {voirSources && <Sources journal={journal} sites={sites} setSites={setSites} setMsg={setMsg} />}
+      {voirSources && <Sources exclues={exclues} journal={journal} sites={sites} setSites={setSites} setMsg={setMsg} />}
 
       {/* Liste */}
       {charge || motsEnCours ? (
@@ -944,7 +979,6 @@ export default function Radar({ onSuivi, onPourMoi, directDe, onDirect, commande
             {filtrees.slice(0, nb).map((r) => (
               <OffreCard key={r.offer_id} r={r} {...actions(r)}
                 onOuvrir={() => { setFiche(r.offer_id); marquerVu(r); avecDescription(r); }}
-                onPostule={async () => { try { await onSuivi(r, "Envoyée"); await statut(r, "ajoute"); setMsg("Candidature ajoutée au suivi (Envoyée)."); } catch { setMsg("Ajout au suivi impossible."); } }}
                 onIgnorer={() => statut(r, "ignore")}
                 onRestaurer={() => statut(r, "vu")} />
             ))}
